@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "Cite this version of xfoil-turbo and credit the original XFOIL work in your methods."
+type: software
+title: "xfoil-turbo"
+version: "1.0.0"
+repository-code: "https://github.com/yuntu-aviation/xfoil-turbo"
+authors:
+  - family-names: Tian
+    given-names: Feng
+    affiliation: "Yuntu Aviation Technology (Shanghai) Co., Ltd."
+abstract: >-
+  A C++ port of the XFOIL 6.99 airfoil equations with a Python API,
+  a command line interface and parallel CPU and optional CUDA execution.
+license: GPL-3.0-or-later
+keywords:
+  - airfoil
+  - aerodynamics
+  - XFOIL
+  - CUDA

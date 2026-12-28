@@ -1,0 +1,25 @@
+name: Build, runtime or performance problem
+description: Report installation, detection, fallback or timing behavior
+title: "[Runtime] "
+body:
+  - type: textarea
+    id: setup
+    attributes:
+      label: Platform and build
+      description: Revision, installation method, OS, Python, compiler, CPU and GPU models, driver and NVRTC version.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Steps and expected behavior
+      description: Include a minimal command and synthetic data only.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened
+      description: Remove paths, secrets and identifiers. For timings include warm-up, batch size, gpu_steps and convergence.
+    validations:
+      required: true

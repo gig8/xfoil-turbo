@@ -1,0 +1,25 @@
+name: Numerical or convergence difference
+description: Share a reproducible airfoil case and its reference
+title: "[Numerics] "
+body:
+  - type: textarea
+    id: environment
+    attributes:
+      label: Version, hardware and backend
+      description: Include revision, OS, compiler, CPU ISA, GPU steps and sanitized info() output.
+    validations:
+      required: true
+  - type: textarea
+    id: inputs
+    attributes:
+      label: Minimal public or synthetic case
+      description: Give geometry, panels, Re, Mach, Ncrit, transition, iteration budget and ordered sweep.
+    validations:
+      required: true
+  - type: textarea
+    id: difference
+    attributes:
+      label: Reference versus observed
+      description: Identify your reference. Give shared errors and any points missing from either result.
+    validations:
+      required: true
