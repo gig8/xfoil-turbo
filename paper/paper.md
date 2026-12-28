@@ -11,7 +11,7 @@ tags:
   - Python
 authors:
   - name: Feng Tian
-    # orcid: '<ADD-REAL-ORCID-BEFORE-JOSS-SUBMISSION>'
+    orcid: 0009-0007-9132-7402
     corresponding: true
     affiliation: 1
 affiliations:

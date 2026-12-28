@@ -7,6 +7,8 @@ repository-code: "https://github.com/yuntu-aviation/xfoil-turbo"
 authors:
   - family-names: Tian
     given-names: Feng
+    email: "travistian@yuntutech.net"
+    orcid: "https://orcid.org/0009-0007-9132-7402"
     affiliation: "Yuntu Aviation Technology (Shanghai) Co., Ltd."
 abstract: >-
   A C++ port of the XFOIL 6.99 airfoil equations with a Python API,

@@ -1,19 +1,23 @@
 \documentclass[11pt,a4paper]{article}
 
-\usepackage[margin=1in]{geometry}
+\usepackage[top=0.82in,bottom=0.82in,left=0.88in,right=0.88in]{geometry}
 \usepackage{amsmath,amssymb}
 \usepackage{booktabs}
 \usepackage{graphicx}
-\usepackage{hyperref}
+\PassOptionsToPackage{hyphens}{url}
+\usepackage[hidelinks,colorlinks=true,linkcolor=blue!60!black,citecolor=blue!60!black,urlcolor=blue!60!black]{hyperref}
 \usepackage{xcolor}
 \usepackage{microtype}
 \usepackage{listings}
+\usepackage{placeins}
+\usepackage[font=small,labelfont=bf]{caption}
+\emergencystretch=1.5em
 
 \hypersetup{
-    colorlinks=true,
-    linkcolor=blue!60!black,
-    citecolor=blue!60!black,
-    urlcolor=blue!60!black
+    pdftitle={XFOIL-TURBO: Exact Coupled Viscous-Inviscid Airfoil Analysis at 1,000x Throughput via Schur-Complement Reduction, Shamanskii Reuse, AVX-512, and CUDA},
+    pdfauthor={Feng Tian},
+    pdfsubject={Aerodynamics, Computational Fluid Dynamics, GPU Computing, Scientific Software},
+    pdfkeywords={airfoil aerodynamics, XFOIL, viscous-inviscid interaction, Schur complement, Shamanskii method, AVX-512, CUDA, scientific software}
 }
 
 \lstset{
@@ -27,18 +31,22 @@
 \title{\textbf{XFOIL-TURBO: Exact Coupled Viscous-Inviscid Airfoil Analysis at $1{,}000\times$ Throughput via Schur-Complement Reduction, Shamanskii Reuse, AVX-512, and CUDA}}
 
 \author{
-  Feng Tian\thanks{Corresponding author. Draft prepared for open preprint release (Zenodo / TechRxiv / engrXiv / arXiv).} \\
+  Feng Tian\thanks{Corresponding author. Software release \texttt{v1.0.0} is publicly archived at \url{https://github.com/yuntu-aviation/xfoil-turbo/releases/tag/v1.0.0}.} \\
   Yuntu Aviation Technology (Shanghai) Co., Ltd. (Yuntu Aviation) \\
-  \texttt{https://github.com/yuntu-aviation/xfoil-turbo}
+  {\small\href{mailto:travistian@yuntutech.net}{\texttt{travistian@yuntutech.net}} \;$\cdot$\; ORCID: \href{https://orcid.org/0009-0007-9132-7402}{\texttt{0009-0007-9132-7402}}} \\
+  {\small\url{https://github.com/yuntu-aviation/xfoil-turbo}}
 }
 
-\date{December 2026}
+\date{December 29, 2026}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
 Two-dimensional coupled viscous-inviscid airfoil analysis via MIT XFOIL~6.99 remains the community standard for subsonic aerodynamic design, propeller blade-element modeling, wind-turbine optimization, and aerodynamic dataset generation. However, its single-threaded Fortran~77 implementation processes only $26$--$44\ \alpha/\mathrm{s}$ on modern workstations, creating a severe bottleneck for large design-space explorations and multidisciplinary optimization loops. We present \texttt{xfoil-turbo} (v1.0.0, GPL-3.0-or-later), an exact C++20, SIMD, and CUDA reimplementation of MIT XFOIL~6.99 that achieves over three orders of magnitude speedup without neural surrogates or physical simplifications. By combining (i) deduplicated inviscid and wake-coupling caches, (ii) exact algebraic Schur-complement reduction of the coupled $3 \times N_{\mathrm{sys}}$ Newton Jacobian to an equilibrated $N_{\mathrm{sys}} \times N_{\mathrm{sys}}$ dense system ($182 \times 182$ for 160-panel airfoils, fitting inside private CPU L2 caches and GPU shared memory), (iii) exact Shamanskii frozen-LU reuse gated on the true nonlinear boundary-layer residual ($\mathrm{RMSBL} < 10^{-4}$), (iv) compacted laminar \texttt{MRCHDU} filtering, and (v) heterogeneous dynamic scheduling across AVX-512 CPU threads and CUDA streaming multiprocessors ($\mathrm{SM} \ge 7.0$), \texttt{xfoil-turbo} reaches $27{,}141.1\ \alpha/\mathrm{s}$ on a single workstation (Intel Xeon Gold 6248R + NVIDIA RTX A4000)---a strict apples-to-apples speedup of $1{,}043.8\times$ over official MIT \texttt{xfoil.exe} (per-polar), $1{,}006.8\times$ (single-session), and $612.6\times$ over a native \texttt{gfortran 16.2 -O3 -march=native} rebuild. Across an 8-case, 89-point MIT gold verification suite spanning NACA 4/5-digit airfoils, compressibility up to $M = 0.50$, forced transition, Type~2 polars, lift-specified sweeps (\texttt{CSEQ}), and deflected flaps, \texttt{xfoil-turbo} converges on 89/89 points with $\max|\Delta C_L| = 1.70 \times 10^{-4}$, $\max|\Delta C_D| = 9 \times 10^{-6}$ ($0.09$ drag counts), and $\max|\Delta C_M| = 5.5 \times 10^{-5}$ on host-native builds (and $\max|\Delta C_D| \le 1.8 \times 10^{-5}$ on portable multi-ISA builds).
+
+\medskip
+\noindent\textbf{Keywords:} airfoil aerodynamics, XFOIL, viscous-inviscid interaction, Schur complement, Shamanskii method, AVX-512, CUDA, scientific software.
 \end{abstract}
 
 \section{Introduction}
@@ -61,7 +69,7 @@ All accelerations in \texttt{xfoil-turbo} preserve the exact discrete nonlinear 
 
 In XFOIL~6.99, the inviscid linear-vorticity panel matrix $\mathbf{A}_{ij}$ and airfoil-surface viscous-inviscid sensitivity matrix depend strictly on panel geometry and are factored once per airfoil. Moreover, the inviscid wake trajectory and full coupling matrix $\mathbf{D}_{ij}$ depend only on the tuple $(\text{airfoil}, \alpha, \text{waklen})$, and are independent of $\mathrm{Re}$, $M$, $N_{\mathrm{crit}}$, and forced transition $x_{\mathrm{tr}}$. During parameter sweeps across thousands of $(\mathrm{Re}, M, N_{\mathrm{crit}}, x_{\mathrm{tr}})$ polars, \texttt{xfoil-turbo} deduplicates and shares read-only \texttt{WakeCache} objects across all CPU OpenMP threads and GPU warps, amortizing wake construction and $\mathbf{D}_{ij}$ assembly to negligible cost ($18\ \mathrm{ms}$ across $16{,}384$ polars).
 
-\subsection{Exact $N_{\mathrm{sys}} \times N_{\mathrm{sys}}$ Schur-Complement Reduction}
+\subsection{Exact \texorpdfstring{$N_{\mathrm{sys}} \times N_{\mathrm{sys}}$}{Nsys x Nsys} Schur-Complement Reduction}
 
 In classic XFOIL (\texttt{xsolve.f:BLSOLV}), each global Newton step solves a coupled system of size $3 N_{\mathrm{sys}}$ in $(\Delta C_\tau, \Delta \theta, \Delta m)$ across $N_{\mathrm{sys}} = N + N_w + 1$ surface and wake stations (typically $N=160$, $N_w=22$, $N_{\mathrm{sys}} \approx 182$). Standard Gaussian elimination manipulates a dense mass-coupling array of $3 N_{\mathrm{sys}} \times N_{\mathrm{sys}}$ floats ($\approx 420\ \mathrm{KB}$).
 
@@ -83,11 +91,11 @@ On warm iterations ($k < 10$), a lightweight laminar \texttt{trchek2} scan check
 
 \subsection{Runtime Multi-ISA CPU Dispatch (AVX-512 / AVX2 / SSE2)}
 
-On x86-64 hosts, \texttt{xfoil-turbo} compiles three isolated compute translation units (\texttt{-march=x86-64 -mavx512f -mavx512dq -mavx512bw -mavx512vl -mavx2 -mfma}, \texttt{-march=x86-64 -mavx2 -mfma}, and pure \texttt{-march=x86-64 -mno-avx}, with unchecked extensions such as BMI/BMI2 disabled) linked behind a pure SSE2 dispatcher (\texttt{src/xfoil\_dispatch.cpp}) that checks the exact matching feature set via \texttt{\_\_builtin\_cpu\_supports}. The AVX-512 Schur LU kernel uses 16-column L1-blocked partial pivoting and a $6 \times 32$ FMA trailing micro-kernel, plus algebraic \texttt{update\_bl} matvec reuse that eliminates one full $N_{\mathrm{sys}} \times N_{\mathrm{sys}}$ two-RHS matrix-vector product per Newton step. Build hygiene verification via \texttt{objdump} confirms zero \texttt{\%ymm}/\texttt{\%zmm} instructions in baseline objects and zero \texttt{\%zmm} instructions in AVX2 objects.
+On x86-64 hosts, \texttt{xfoil-turbo} compiles three isolated compute translation units---AVX-512 (\texttt{-march=x86-64} with \texttt{-mavx512f}, \texttt{-mavx512dq}, \texttt{-mavx512bw}, \texttt{-mavx512vl}, \texttt{-mavx2}, and \texttt{-mfma}), AVX2 (\texttt{-march=x86-64}, \texttt{-mavx2}, \texttt{-mfma}), and baseline SSE2 (\texttt{-march=x86-64} \texttt{-mno-avx}, with unchecked extensions such as BMI/BMI2 disabled)---linked behind a pure SSE2 dispatcher (\texttt{src/xfoil\_dispatch.cpp}) that verifies exact CPU ISA support via \texttt{\_\_builtin\_cpu\_supports}. The AVX-512 Schur LU kernel uses 16-column L1-blocked partial pivoting and a $6 \times 32$ FMA trailing micro-kernel, plus algebraic \texttt{update\_bl} matvec reuse that eliminates one full $N_{\mathrm{sys}} \times N_{\mathrm{sys}}$ two-RHS matrix-vector product per Newton step. Build hygiene verification via \texttt{objdump} confirms zero \texttt{\%ymm}/\texttt{\%zmm} instructions in baseline objects and zero \texttt{\%zmm} instructions in AVX2 objects.
 
 \subsection{Dynamic CUDA Driver / NVRTC Execution and Portability}
 
-\texttt{xfoil-turbo} loads the CUDA Driver API (\texttt{nvcuda.dll} on Windows; \texttt{libcuda.so.1} on Linux) and NVRTC (\texttt{nvrtc64\_120\_0.dll} / \texttt{libnvrtc.so.12}) dynamically at runtime with zero compile-time CUDA Toolkit dependency. Portable release builds optionally embed LZ4-compressed CUBINs for \texttt{sm\_70}, \texttt{sm\_75}, \texttt{sm\_80}, \texttt{sm\_86}, \texttt{sm\_89}, \texttt{sm\_90}, and \texttt{sm\_120} plus universal \texttt{compute\_75} PTX; clean source/wheel builds compile \texttt{xfoil\_cuda\_kernels.cuh} via NVRTC on first launch and cache the resulting CUBIN under \texttt{\~/.cache/xfoil-turbo}.
+\texttt{xfoil-turbo} loads the CUDA Driver API (\texttt{nvcuda.dll} on Windows; \texttt{libcuda.so.1} on Linux) and NVRTC (\texttt{nvrtc64\_120\_0.dll} / \texttt{libnvrtc.so.12}) dynamically at runtime with zero compile-time CUDA Toolkit dependency. Portable release builds optionally embed LZ4-compressed CUBINs for \texttt{sm\_70}, \texttt{sm\_75}, \texttt{sm\_80}, \texttt{sm\_86}, \texttt{sm\_89}, \texttt{sm\_90}, and \texttt{sm\_120} plus universal \texttt{compute\_75} PTX; clean source and wheel builds compile \texttt{xfoil\_cuda\_kernels.cuh} via NVRTC on first launch and cache the resulting CUBIN under \texttt{\textasciitilde/.cache/xfoil-turbo}.
 
 The GPU solver maintains up to $4{,}096$ active polar slots managed by an atomic work queue with per-step stream compaction into separate cold-start, \texttt{MRCHDU}, full-LU (\texttt{k\_schur\_lu\_smem}, $IB=32$ register-tiled shared-memory LU, 160 threads/block), and fused Shamanskii-solve lanes. Because \texttt{k\_blsys} requires $\approx 58.8\ \mathrm{KB}$ of shared memory per block at $N=160$ panels, GPU execution targets Volta/Turing ($\mathrm{SM} \ge 7.0$, including Google Colab T4 with $64\ \mathrm{KB}$ opt-in SMEM) and newer architectures. Older GPUs ($\mathrm{SM} < 7.0$, hardware $48\ \mathrm{KB}$ SMEM limit) and CPU-only hosts automatically fall back to the multi-core CPU backend without error.
 
@@ -101,11 +109,13 @@ All timing and accuracy results below were measured on a Windows x64 workstation
 
 \subsection{Accuracy Verification Against MIT XFOIL 6.99}
 
-Table~\ref{tab:gold} and Figure~\ref{fig:accuracy} report results across the 8-case, 89-point MIT XFOIL~6.99 gold reference suite. Every single point converges (89/89): on the historical host-native \texttt{-march=native} benchmark build, worst-case deviations are $\max|\Delta C_L| = 1.70 \times 10^{-4}$, $\max|\Delta C_D| = 9 \times 10^{-6}$ ($0.09$ drag counts), and $\max|\Delta C_M| = 5.5 \times 10^{-5}$; on the v1.0.0 portable multi-ISA dispatch build (\texttt{-DXFOIL\_USE\_DISPATCH}, GCC~16.2 \texttt{-march=x86-64-v4}), standalone \texttt{verify\_core} achieves $\max|\Delta C_L| = 1.37 \times 10^{-4}$, $\max|\Delta C_D| = 1.4 \times 10^{-5}$, $\max|\Delta C_M| = 6.0 \times 10^{-5}$, while Python \texttt{libxfoil\_turbo.dll} achieves $\max|\Delta C_L| = 2.23 \times 10^{-4}$, $\max|\Delta C_D| = 1.8 \times 10^{-5}$ ($0.18$ counts), and $\max|\Delta C_M| = 7.3 \times 10^{-5}$ due to minor IEEE-754 float32 FMA instruction-scheduling differences. Across the 85 alpha-sweep gold points on RTX~A4000 (\texttt{sm\_86}), GPU and CPU solutions agree on 85/85 points to $\max|\Delta C_L| = 2.7 \times 10^{-5}$, $\max|\Delta C_D| = 1 \times 10^{-6}$ (historical native build) and $\max|\Delta C_L| = 6.5 \times 10^{-5}$, $\max|\Delta C_D| = 8 \times 10^{-6}$, $\max|\Delta C_M| = 7 \times 10^{-6}$, $\max|\Delta X_{\mathrm{tr}}| = 2.42 \times 10^{-3}$ (v1.0.0 portable multi-ISA + NVRTC~12.9 JIT build). Automated feature verification (\texttt{verify\_features}, live MIT \texttt{xfoil.exe} diff on v1.0.0 portable) validates \texttt{DUMP}/\texttt{CPWR} ($182/182$ stations, $\mathrm{rms}|\Delta C_p| = 3.51 \times 10^{-4}$, historical native $3.70 \times 10^{-4}$), \texttt{GDES} geometry editing, \texttt{QDES} mixed-inverse design ($\max|Q_{\mathrm{ach}} - Q_{\mathrm{tgt}}| = 1.84 \times 10^{-4}$ portable / $9.31 \times 10^{-5}$ native), and \texttt{MDES} conformal full-inverse design ($\max|\Delta xy| = 2.7 \times 10^{-5}$ portable / $2.6 \times 10^{-5}$ native vs.\ MIT \texttt{PERT(2, 0.02, 0.01)}).
+Table~\ref{tab:gold} and Figure~\ref{fig:accuracy} report results across the 8-case, 89-point MIT XFOIL~6.99 gold reference suite. Every single point converges (89/89): on the historical host-native \texttt{-march=native} benchmark build, worst-case deviations are $\max|\Delta C_L| = 1.70 \times 10^{-4}$, $\max|\Delta C_D| = 9 \times 10^{-6}$ ($0.09$ drag counts), and $\max|\Delta C_M| = 5.5 \times 10^{-5}$; on the v1.0.0 portable multi-ISA dispatch build (\texttt{-DXFOIL\_USE\_DISPATCH}, GCC~16.2 with runtime SSE2/AVX2/AVX-512 dispatch), standalone \texttt{verify\_core} achieves $\max|\Delta C_L| = 1.37 \times 10^{-4}$, $\max|\Delta C_D| = 1.4 \times 10^{-5}$, $\max|\Delta C_M| = 6.0 \times 10^{-5}$, while Python \texttt{libxfoil\_turbo.dll} achieves $\max|\Delta C_L| = 2.23 \times 10^{-4}$, $\max|\Delta C_D| = 1.8 \times 10^{-5}$ ($0.18$ counts), and $\max|\Delta C_M| = 7.3 \times 10^{-5}$ due to minor IEEE-754 float32 FMA instruction-scheduling differences. Across the 85 alpha-sweep gold points on RTX~A4000 (\texttt{sm\_86}), GPU and CPU solutions agree on 85/85 points to $\max|\Delta C_L| = 2.7 \times 10^{-5}$, $\max|\Delta C_D| = 1 \times 10^{-6}$ (historical native build) and $\max|\Delta C_L| = 6.5 \times 10^{-5}$, $\max|\Delta C_D| = 8 \times 10^{-6}$, $\max|\Delta C_M| = 7 \times 10^{-6}$, $\max|\Delta X_{\mathrm{tr}}| = 2.42 \times 10^{-3}$ (v1.0.0 portable multi-ISA + NVRTC~12.9 JIT build). Automated feature verification (\texttt{verify\_features}, live MIT \texttt{xfoil.exe} diff on v1.0.0 portable) validates \texttt{DUMP}/\texttt{CPWR} ($182/182$ stations, $\mathrm{rms}|\Delta C_p| = 3.51 \times 10^{-4}$, historical native $3.70 \times 10^{-4}$), \texttt{GDES} geometry editing, \texttt{QDES} mixed-inverse design ($\max|Q_{\mathrm{ach}} - Q_{\mathrm{tgt}}| = 1.84 \times 10^{-4}$ portable / $9.31 \times 10^{-5}$ native), and \texttt{MDES} conformal full-inverse design ($\max|\Delta xy| = 2.7 \times 10^{-5}$ portable / $2.6 \times 10^{-5}$ native vs.\ MIT \texttt{PERT(2, 0.02, 0.01)}).
 
-\begin{table}[t]
+\begin{table}[!htbp]
 \centering
-\caption{Accuracy of \texttt{xfoil-turbo} vs.\ official MIT XFOIL~6.99 across the 8-case, 89-point gold reference suite.}
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Accuracy of \texttt{xfoil-turbo} vs.\ official MIT XFOIL~6.99 across the 8-case, 89-point gold reference suite (host-native benchmark build; portable multi-ISA wheel results are reported in Section~4.2).}
 \label{tab:gold}
 \begin{tabular}{lccccc}
 \toprule
@@ -125,9 +135,9 @@ NACA 0012, $10^\circ$ Flap (\texttt{GDES FLAP}) & 5/5 & $1.7\times 10^{-4}$ & $3
 \end{tabular}
 \end{table}
 
-\begin{figure}[t]
+\begin{figure}[!htbp]
 \centering
-\includegraphics[width=0.98\linewidth]{fig2_gold_accuracy.pdf}
+\includegraphics[width=0.94\linewidth]{fig2_gold_accuracy.pdf}
 \caption{Maximum drag-count ($\Delta C_D$) and lift-coefficient ($\Delta C_L$) differences between \texttt{xfoil-turbo} and official MIT XFOIL~6.99 across all 8 gold reference cases (89/89 converged).}
 \label{fig:accuracy}
 \end{figure}
@@ -136,38 +146,40 @@ NACA 0012, $10^\circ$ Flap (\texttt{GDES FLAP}) & 5/5 & $1.7\times 10^{-4}$ & $3
 
 The primary benchmark sweeps NACA 2412 ($N=160$, $\alpha = 0^\circ \to 10^\circ$ step $0.5^\circ$, 21 alphas/polar, \texttt{ITER 100}) across a log-spaced grid of 64 Reynolds numbers ($\mathrm{Re} \in [3\times 10^5, 6\times 10^6]$), 8 Mach numbers ($M \in [0, 0.30]$), and 4 transition factors ($N_{\mathrm{crit}} \in \{6, 8, 10, 12\}$). Table~\ref{tab:throughput} and Figure~\ref{fig:throughput} summarize the measured end-to-end throughput including Python/\texttt{ctypes} marshaling. On the 20-polar (420-alpha) sampled comparison against MIT \texttt{xfoil.exe}, both CPU and GPU modes match 410/410 converged MIT points to $\max|\Delta C_L| = 2.82\times 10^{-4}$ and $\max|\Delta C_D| = 2.1\times 10^{-5}$.
 
-\begin{table}[t]
+\begin{table}[!htbp]
 \centering
-\caption{Strict apples-to-apples throughput on the compressible NACA 2412 grid (21 alphas/polar, \texttt{ITER 100}).}
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\caption{Strict apples-to-apples throughput on the compressible NACA 2412 grid (21 alphas/polar, \texttt{ITER 100}; MIT-PP = MIT per-polar, GF-SS = gfortran single-session).}
 \label{tab:throughput}
-\begin{tabular}{lccccc}
+\begin{tabular}{lrrrrr}
 \toprule
-Engine & Workload & Wall Time & Conv.\ Rate & Rate ($\alpha/\mathrm{s}$) & vs.\ MIT-PP / GF-SS \\
+Engine & Workload & Wall Time & Conv. & Rate ($\alpha$/s) & vs.\ MIT-PP / GF-SS \\
 \midrule
-MIT \texttt{xfoil.exe} (per-polar) & 420 $\alpha$ & 16.15 s & 97.6\% & 26.0 & $1.0\times$ / $0.6\times$ \\
-MIT \texttt{xfoil.exe} (single-session) & 420 $\alpha$ & 15.58 s & 97.6\% & 27.0 & $1.0\times$ / $0.6\times$ \\
-\texttt{gfortran 16.2 -O3} (per-polar) & 420 $\alpha$ & 9.89 s & 98.6\% & 42.5 & $1.6\times$ / $1.0\times$ \\
-\texttt{gfortran 16.2 -O3} (single-session) & 420 $\alpha$ & 9.48 s & 98.6\% & 44.3 & $1.7\times$ / $1.0\times$ \\
-\texttt{xfoil-turbo} CPU 1T (AVX-512) & 1,344 $\alpha$ & 3.31 s & 99.9\% & 406.4 & $15.6\times$ / $9.2\times$ \\
-\texttt{xfoil-turbo} CPU 48T (Xeon) & 86,016 $\alpha$ & 9.02 s & 99.97\% & 9,540.8 & $366.9\times$ / $215.3\times$ \\
-\texttt{xfoil-turbo} GPU-Only (RTX A4000) & 344,064 $\alpha$ & 17.80 s & 99.80\% & 19,328.0 & $743.3\times$ / $436.2\times$ \\
-\textbf{\texttt{xfoil-turbo} Hybrid (GPU + 46T)} & \textbf{344,064 $\alpha$} & \textbf{12.68 s} & \textbf{99.81\%} & \textbf{27,141.1} & \textbf{1,043.8$\times$ / 612.6$\times$} \\
+MIT \texttt{xfoil.exe} (per-polar) & $420\,\alpha$ & 16.15 s & 97.6\% & 26.0 & $1.0\times$ / $0.6\times$ \\
+MIT \texttt{xfoil.exe} (single-session) & $420\,\alpha$ & 15.58 s & 97.6\% & 27.0 & $1.0\times$ / $0.6\times$ \\
+\texttt{gfortran 16.2 -O3} (per-polar) & $420\,\alpha$ & 9.89 s & 98.6\% & 42.5 & $1.6\times$ / $1.0\times$ \\
+\texttt{gfortran 16.2 -O3} (single-session) & $420\,\alpha$ & 9.48 s & 98.6\% & 44.3 & $1.7\times$ / $1.0\times$ \\
+\texttt{xfoil-turbo} CPU 1T (AVX-512) & $1{,}344\,\alpha$ & 3.31 s & 99.9\% & 406.4 & $15.6\times$ / $9.2\times$ \\
+\texttt{xfoil-turbo} CPU 48T (Xeon) & $86{,}016\,\alpha$ & 9.02 s & 99.97\% & 9,540.8 & $366.9\times$ / $215.3\times$ \\
+\texttt{xfoil-turbo} GPU-Only (RTX A4000) & $344{,}064\,\alpha$ & 17.80 s & 99.80\% & 19,328.0 & $743.3\times$ / $436.2\times$ \\
+\textbf{\texttt{xfoil-turbo} Hybrid (GPU + 46T)} & $\mathbf{344{,}064\,\alpha}$ & \textbf{12.68 s} & \textbf{99.81\%} & \textbf{27,141.1} & \textbf{1,043.8$\times$ / 612.6$\times$} \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\begin{figure}[t]
+\begin{figure}[!htbp]
 \centering
-\includegraphics[width=0.95\linewidth]{fig1_throughput_speedup.pdf}
+\includegraphics[width=0.90\linewidth]{fig1_throughput_speedup.pdf}
 \caption{Log-scale apples-to-apples throughput comparison on the compressible NACA 2412 grid.}
 \label{fig:throughput}
 \end{figure}
 
-Figure~\ref{fig:hybrid} shows the concurrent execution profile on both the 16,384-polar homogeneous workload (GPU $12.31\ \mathrm{s}$ vs.\ 46-thread CPU $12.58\ \mathrm{s}$, $2.1\%$ load imbalance) and a 64-airfoil heterogeneous design-optimization batch (2,048 polars, 22,528 alphas including full geometry paneling, inviscid LU, and wake generation for all 64 geometries), where hybrid execution finishes in $1.96\ \mathrm{s}$ ($11{,}511.2\ \alpha/\mathrm{s}$).
+Figure~\ref{fig:hybrid} shows the concurrent execution profile on both the 16,384-polar homogeneous workload (GPU compute $12.31\ \mathrm{s}$, or $12.44\ \mathrm{s}$ including wake setup and host--device transfers, vs.\ 46-thread CPU compute $12.58\ \mathrm{s}$, or $12.60\ \mathrm{s}$ including setup; $2.1\%$ compute imbalance) and a 64-airfoil heterogeneous design-optimization batch (2,048 polars, 22,528 alphas including full geometry paneling, inviscid LU, and wake generation for all 64 geometries), where hybrid execution finishes in $1.96\ \mathrm{s}$ ($11{,}511.2\ \alpha/\mathrm{s}$).
 
-\begin{figure}[t]
+\begin{figure}[!htbp]
 \centering
-\includegraphics[width=0.98\linewidth]{fig3_hybrid_breakdown.pdf}
+\includegraphics[width=0.90\linewidth]{fig3_hybrid_breakdown.pdf}
 \caption{Left: GPU-only vs.\ concurrent hybrid timeline on 16,384 polars ($344{,}064$ alphas). Right: heterogeneous 64-airfoil batch throughput ($22{,}528$ alphas including paneling and wake setup).}
 \label{fig:hybrid}
 \end{figure}
@@ -176,10 +188,13 @@ Figure~\ref{fig:hybrid} shows the concurrent execution profile on both the 16,38
 
 We additionally compared against \texttt{FlexFoil 1.1.6}~\cite{FlexFoil2026} (Rust PyO3 bindings, caching disabled via \texttt{store=False}). On \texttt{FlexFoil}'s optimal incompressible regime ($M = 0.0, N_{\mathrm{crit}} = 9.0$, avoiding its non-convergence on $M > 0$ and $N_{\mathrm{crit}} > 9$ in v1.1.6), \texttt{xfoil-turbo} achieves $272.5\ \alpha/\mathrm{s}$ on a single polar (1T, $53.3\times$ vs.\ FlexFoil 1T), $8{,}607.1\ \alpha/\mathrm{s}$ on 48 CPU threads ($105.4\times$ vs.\ a 48-process warm-pool FlexFoil wrapper at $81.7\ \alpha/\mathrm{s}$), and $27{,}647.8\ \alpha/\mathrm{s}$ in hybrid mode ($338.5\times$ vs.\ 48-process FlexFoil).
 
+\FloatBarrier
 \section{Software Availability and Reproducibility}
 
-\texttt{xfoil-turbo} is released under the GNU General Public License v3.0 or later (\texttt{GPL-3.0-or-later}), preserving full upstream copyright and attribution to MIT XFOIL~6.99 by Mark Drela and Harold Youngren. Source code, CMake build recipes, Python bindings, unit/gold verification tests, and one-command reproducibility scripts (\texttt{tests/reproduce\_benchmark.py}) are available at \url{https://github.com/yuntu-aviation/xfoil-turbo}.
+The \texttt{xfoil-turbo} software (C++20/CUDA solver core, C ABI, CLI, Python bindings, core verification tests, and built Python \texttt{sdist}/\texttt{wheel} packages) is released strictly under the GNU General Public License v3.0 or later (\texttt{GPL-3.0-or-later}), preserving full upstream copyright and attribution to MIT XFOIL~6.99 by Mark Drela and Harold Youngren. Source code, CMake build recipes, Python bindings, unit/gold verification tests, an interactive Colab demonstration notebook (\texttt{notebooks/xfoil\_turbo\_colab\_demo.ipynb}), dual-platform CI workflows (verified on \texttt{ubuntu-24.04}, including QEMU Haswell AVX2 emulation, and \texttt{windows-latest}), and reproducibility scripts (\texttt{tests/reproduce\_benchmark.py}) are publicly available at \url{https://github.com/yuntu-aviation/xfoil-turbo} (release tag \texttt{v1.0.0}). Independent clean-room builds from the public \texttt{v1.0.0} source archive reproduce 89/89 gold reference rows and 704/704 interactive demo solves across CPU (AVX-512) and GPU (RTX~A4000) backends.
 
+\medskip
+\noindent\begin{minipage}{\linewidth}
 \begin{lstlisting}[language=Python]
 import numpy as np, xfoil_turbo as xt
 
@@ -189,12 +204,22 @@ jobs = [(0, xt.PolarConfig(re=re, mach=0.15), alphas)
         for re in np.geomspace(3e5, 6e6, 4096)]
 polars, stats = xt.solve_batch([af], jobs, backend="hybrid")
 \end{lstlisting}
+\end{minipage}
 
 \section{Limitations and Future Work}
 
 Current GPU kernels target NVIDIA architectures with compute capability $\mathrm{SM} \ge 7.0$ and standard panel counts up to $N \le 224$ ($N_{\mathrm{tot}} \le 256$); larger panel counts, inviscid-only sweeps, and older GPUs ($\mathrm{SM} < 7.0$) automatically execute on the multi-core SIMD CPU engine. Future extensions include implicit adjoint differentiation through the Schur-complement factorization for gradient-based aerodynamic shape optimization and native coupling with GPU blade-element and aeroacoustic solvers.
 
+\section*{Acknowledgments and AI Assistance Disclosure}
+
+\texttt{xfoil-turbo} is a modified derivative work based on XFOIL~6.99 by Mark Drela and Harold Youngren (MIT), distributed under the GNU General Public License. We gratefully acknowledge their foundational contributions to subsonic airfoil aerodynamics and open-source scientific software.
+
+In accordance with IEEE/TechRxiv editorial guidelines on generative AI transparency, the author discloses that generative AI coding and writing assistants (Google Antigravity CLI powered by Gemini models and automated multi-agent engineering review workflows) were used to assist with software refactoring, cross-platform build/CI packaging, benchmark and plotting scripts, and English prose drafting and editing across Sections~1--6. No AI tools were used to generate, alter, or fabricate simulation outputs or benchmark timings: all numerical accuracy verifications against official MIT XFOIL~6.99 reference data and hardware throughput measurements were executed deterministically on local workstation and CI hardware. The named human author reviewed, verified, and takes complete accountability for all code, numerical results, citations, and text presented in this preprint.
+
+\FloatBarrier
+{\small\sloppy
 \bibliographystyle{unsrt}
 \bibliography{refs}
+}
 
 \end{document}
