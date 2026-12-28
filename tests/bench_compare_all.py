@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# Copyright (c) 2026 Yuntu Aviation Technology (Shanghai) Co., Ltd. (see LICENSES/MITNC-1.0.txt)
 """
 Strict apples-to-apples 4-way benchmark & accuracy comparison:
   1. Official MIT XFOIL 6.99 (third_party/mit_win/xfoil.exe) - per-polar & single-session

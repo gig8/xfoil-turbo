@@ -37,4 +37,4 @@ build.targets = ["xfoil_turbo_lib"]
 wheel.packages = []
 wheel.py-api = "py3"
 wheel.exclude = ["**/__pycache__/**", "**/*.pyc"]
-sdist.exclude = ["/.github/", "/.git/", "/AGENTS.md", "/.venv/", "/build/", "/dist/", "/toolchains/", "/third_party/", "/src/xfoil_cuda_embedded.cpp", "**/__pycache__/", "**/*.pyc", "**/*.dll", "**/*.exe", "**/*.cubin", "**/*.so", "**/*.o"]
+sdist.exclude = ["/.github/", "/.git/", "/AGENTS.md", "/LICENSES/", "/BENCHMARK_REPORT.md", "/docs/", "/notebooks/", "/tests/bench_compare_all.py", "/tests/bench_speedup.py", "/tests/reproduce_benchmark.py", "/tools/generate_figures.py", "/.venv/", "/build/", "/dist/", "/toolchains/", "/third_party/", "/src/xfoil_cuda_embedded.cpp", "**/__pycache__/", "**/*.pyc", "**/*.dll", "**/*.exe", "**/*.cubin", "**/*.so", "**/*.o"]

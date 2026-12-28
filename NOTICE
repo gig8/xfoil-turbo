@@ -26,3 +26,25 @@ Reference polar files in tests/gold contain numerical output from XFOIL
 6.99. The upstream Fortran executable and NVIDIA driver and NVRTC binaries
 are not part of the source distribution. Consult the respective providers
 for their terms when installing them separately.
+
+Scoped Licensing for Standalone Yuntu Aviation Repository Assets:
+All xfoil-turbo software source code (src/, python/, CMakeLists.txt,
+pyproject.toml), core verification tests, compiled binaries, and built
+Python source/wheel distributions are licensed strictly under pure
+GPL-3.0-or-later (see LICENSE), with no additional restrictions under
+GPLv3 Sections 7 and 10.
+
+Separately, the following independently authored, non-derivative standalone
+assets owned solely by Yuntu Aviation Technology (Shanghai) Co., Ltd.
+(excluded from Python source/wheel distributions) are licensed under the
+MIT + NO CLAUDE License (MITNC-1.0, SPDX-License-Identifier:
+LicenseRef-MITNC-1.0; see LICENSES/MITNC-1.0.txt):
+  - BENCHMARK_REPORT.md
+  - docs/ (animations and figures)
+  - notebooks/ (demonstration notebooks)
+  - tests/bench_compare_all.py, tests/bench_speedup.py,
+    tests/reproduce_benchmark.py
+  - tools/generate_figures.py
+
+Academic manuscript drafts in arxiv/ and paper/ are maintained outside
+MITNC-1.0 and follow their respective preprint or journal publication terms.

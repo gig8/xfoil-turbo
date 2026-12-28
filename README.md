@@ -7,7 +7,7 @@ point can start from the previous boundary-layer solution.
 
 [Run the notebook](notebooks/xfoil_turbo_colab_demo.ipynb) ·
 [Benchmarks](BENCHMARK_REPORT.md) · [Reproduce the checks](CONTRIBUTING.md) ·
-[License](LICENSE)
+[Software License (GPL-3.0)](LICENSE) · [Assets License (MITNC-1.0)](LICENSES/MITNC-1.0.txt)
 
 ## The 30-second tour
 
@@ -174,8 +174,23 @@ require additional evidence.
 
 Based on [XFOIL 6.99 by Mark Drela and Harold Youngren](https://web.mit.edu/drela/Public/web/xfoil/).
 Feng Tian is the author of xfoil-turbo. Yuntu Aviation Technology (Shanghai) Co., Ltd.
-(Yuntu Aviation) maintains this modified implementation. See [NOTICE](NOTICE) for
-attribution, [LICENSE](LICENSE) for GPL-3.0-or-later terms and warranty
-limitations, and [CITATION.cff](CITATION.cff) for software citation metadata.
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) for
+(Yuntu Aviation) maintains this modified implementation.
+
+- **Software (`src/`, `python/`, build files, core tests, and Python `sdist`/`wheel` packages):**
+  Licensed strictly under pure **`GPL-3.0-or-later`** ([LICENSE](LICENSE)) with no additional
+  restrictions under GPLv3 Sections 7 and 10, retaining full attribution to the original
+  MIT XFOIL 6.99 authors (see [NOTICE](NOTICE)).
+- **Standalone Yuntu Aviation original repository assets (`BENCHMARK_REPORT.md`, `docs/`,
+  `notebooks/`, `tests/bench_compare_all.py`, `tests/bench_speedup.py`,
+  `tests/reproduce_benchmark.py`, and `tools/generate_figures.py`):**
+  Independently authored, non-derivative works (excluded from Python source/wheel packages)
+  licensed under the **MIT + NO CLAUDE License (`MITNC-1.0`)**
+  ([LICENSES/MITNC-1.0.txt](LICENSES/MITNC-1.0.txt), `SPDX-License-Identifier: LicenseRef-MITNC-1.0`),
+  a source-available license that excludes Anthropic, PBC and its affiliates, crawlers, models,
+  and training/evaluation pipelines and reserves all text and data mining rights against Excluded Parties.
+- **Academic manuscript drafts (`arxiv/`, `paper/`):** Maintained outside `MITNC-1.0` for
+  preprint and journal submission compatibility.
+
+See [CITATION.cff](CITATION.cff) for software citation metadata, and
+[CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) for
 contributions and responsible reporting.

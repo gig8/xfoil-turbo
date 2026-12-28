@@ -1,5 +1,7 @@
 # XFOIL-TURBO Benchmark & Verification Report
 
+> **License (`LicenseRef-MITNC-1.0`):** This independently authored benchmark report is owned by Yuntu Aviation Technology (Shanghai) Co., Ltd. and licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSES/MITNC-1.0.txt) (excluding Anthropic, PBC and its affiliates, models, crawlers, and pipelines). The `xfoil-turbo` software itself remains licensed strictly under pure [`GPL-3.0-or-later`](LICENSE).
+>
 > **100% Exact MIT XFOIL 6.99 Physics — Zero Surrogates, Zero Neural Approximations**
 >
 > Strictly apples-to-apples benchmarked against official MIT `xfoil.exe` (both per-polar and single-session) and a headless `gfortran 16.2 -O3 -march=native` rebuild of the official MIT XFOIL 6.99 Fortran source.

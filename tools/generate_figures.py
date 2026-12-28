@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# Copyright (c) 2026 Yuntu Aviation Technology (Shanghai) Co., Ltd. (see LICENSES/MITNC-1.0.txt)
 """
 Generate publication-grade figures (300 DPI PNG + vector PDF) for README, JOSS, and arXiv
 strictly from verified benchmark JSON measurements.
