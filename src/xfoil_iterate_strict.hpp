@@ -5,7 +5,8 @@
 //   strict_begin      SETBL up to the marches
 //   strict_march      MRCHUE and MRCHDU, some of it or all
 //   strict_ue_row     UESET, one station
-//   strict_stations   SETBL's loop over stations: VA, VB, VZ, VDEL and the factors of VM
+//   strict_stations   SETBL's loop over stations: VA, VB, VZ, VDEL and the factors of VM. The GPU calls its parts,
+//                     a thread for each station
 //   strict_vm_column  VM at one station, one column
 //   (BLSOLV)
 //   strict_du_row     the sums over the influence matrix in UPDATE, one station
@@ -82,154 +83,166 @@ inline void strict_ue_row(SolverState& st, int r, const UM& um, const float* mas
     st.sys.usav[r] = st.uinv[is][ibl] + sum;
 }
 
-inline void strict_stations(SolverState& st) {
-    auto& b = layer(st);
-    auto& y = st.sys;
-    const auto usav = [&st](int is, int ibl) { return st.sys.usav[st.isys[is][ibl] - 1]; };
+// How a station's edge velocity and displacement thickness move with the unknowns
+struct StrictStation {
+    float d_u = 0.0f, d_m = 0.0f; // of the thickness, by velocity and by mass defect
+    float u_a = 0.0f, d_a = 0.0f; // by angle
+    float due = 0.0f, dds = 0.0f; // the changes that UESET forces
+};
 
+inline float strict_usav(const SolverState& st, int is, int ibl) { return st.sys.usav[st.isys[is][ibl] - 1]; }
+
+inline StrictStation strict_moves(const SolverState& st, int is, int ibl) {
+    const float uei = st.uedg[is][ibl];
+    const float dsi = st.mass[is][ibl] / uei;
+    StrictStation m;
+    m.d_m =  1.0f / uei;
+    m.d_u = -dsi / uei;
+    m.u_a = st.uinv_a[is][ibl];
+    m.d_a = m.d_u * m.u_a;
+    m.due = uei - strict_usav(st, is, ibl);
+    m.dds = m.d_u * m.due;
+    return m;
+}
+
+inline void strict_stations_start(SolverState& st) {
+    auto& y = st.sys;
     y.r_le[0] = st.isys[0][2] - 1;
     y.r_le[1] = st.isys[1][2] - 1;
     y.r_te[0] = st.isys[0][st.iblte[0]] - 1;
     y.r_te[1] = st.isys[1][st.iblte[1]] - 1;
+}
 
-    const float dule1 = st.uedg[0][2] - usav(0, 2);
-    const float dule2 = st.uedg[1][2] - usav(1, 2);
-    const float ule1_a = st.uinv_a[0][2];
-    const float ule2_a = st.uinv_a[1][2];
+inline void strict_side(const SolverState& st, BLContext& b, int is) {
+    b.bule = 1.0f;
+    b.amcrit = st.acrit[is];
+    b.xiforc = st.march.xiforc[is]; // the marches have just worked it out from the same numbers
+}
 
+inline void strict_load(const SolverState& st, BLContext& b, int is, int ibl, int itran, float ami, float cti) {
+    b.simi = (ibl == 2);
+    b.wake = (ibl > st.iblte[is]);
+    b.tran = (ibl == itran);
+    b.turb = (ibl > itran);
+    const float uei = st.uedg[is][ibl];
+    const float dswaki = b.wake ? st.wgap[ibl - st.iblte[is]] : 0.0f;
+    blprv(b, st.xssi[is][ibl], ami, cti, st.thet[is][ibl], st.mass[is][ibl] / uei, dswaki, uei);
+    blkin(b);
+}
+
+// The rows of one station. one, two: the station before and this one. done: blvar has been called for this one.
+inline void strict_station_rows(SolverState& st, BLContext& b, int is, int ibl, StrictStation one, const StrictStation& two, bool done) {
+    auto& y = st.sys;
+    const int iv = st.isys[is][ibl];
+    const float dule1 = st.uedg[0][2] - strict_usav(st, 0, 2);
+    const float dule2 = st.uedg[1][2] - strict_usav(st, 1, 2);
+    const float xi_ule1 = (is == 0) ?  st.sst_go : -st.sst_go;
+    const float xi_ule2 = (is == 0) ? -st.sst_gp :  st.sst_gp;
+
+    const bool first_wake = (ibl == st.iblte[is] + 1);
+    float cte_cte1 = 0, cte_cte2 = 0, cte_tte1 = 0, cte_tte2 = 0;
+    if (first_wake) {
+        const int t0 = st.iblte[0], t1 = st.iblte[1];
+        const float tte = st.thet[0][t0] + st.thet[1][t1];
+        const float dte = st.dstr[0][t0] + st.dstr[1][t1] + st.ante;
+        const float cte = (st.ctau[0][t0] * st.thet[0][t0] + st.ctau[1][t1] * st.thet[1][t1]) / tte;
+        tesys(b, cte, tte, dte);
+
+        y.dte_m[0] =  1.0f / st.uedg[0][t0];
+        y.dte_u[0] = -st.dstr[0][t0] / st.uedg[0][t0];
+        y.dte_m[1] =  1.0f / st.uedg[1][t1];
+        y.dte_u[1] = -st.dstr[1][t1] / st.uedg[1][t1];
+        cte_cte1 = st.thet[0][t0] / tte;
+        cte_cte2 = st.thet[1][t1] / tte;
+        cte_tte1 = (st.ctau[0][t0] - cte) / tte;
+        cte_tte2 = (st.ctau[1][t1] - cte) / tte;
+        one.due = 0.0f;
+        one.dds = y.dte_u[0] * (st.uedg[0][t0] - strict_usav(st, 0, t0)) + y.dte_u[1] * (st.uedg[1][t1] - strict_usav(st, 1, t1));
+    } else if (done) {
+        strict_interval_equations(b);
+    } else {
+        strict_interval(b);
+    }
+
+    st.tau[is][ibl]  = 0.5f * b.s2.r * b.s2.u * b.s2.u * b.s2.cf;
+    st.dis[is][ibl]  = 0.5f * b.s2.r * b.s2.u * b.s2.u * b.s2.u * b.s2.di * b.s2.hs;
+    st.ctq[is][ibl]  = b.s2.cq;
+    st.delt[is][ibl] = b.s2.de;
+    st.uslp[is][ibl] = 1.60f / (1.0f + b.s2.us);
+
+    auto& w = y.row[iv - 1];
+    w.kind = b.simi ? 1 : first_wake ? 2 : 0;
+    w.d1_u = one.d_u; w.d1_m = one.d_m;
+    w.d2_u = two.d_u; w.d2_m = two.d_m;
+    w.xi_ule1 = xi_ule1; w.xi_ule2 = xi_ule2;
+    for (int k = 0; k < 3; ++k) {
+        const float* v1 = b.vs1[k + 1];
+        const float* v2 = b.vs2[k + 1];
+        w.d1[k] = v1[3]; w.u1[k] = v1[4];
+        w.d2[k] = v2[3]; w.u2[k] = v2[4];
+        w.xi[k] = v1[5] + v2[5] + b.vsx[k + 1];
+
+        st.vdel[iv][k][0] = b.vsrez[k + 1] + (v1[4] * one.due + v1[3] * one.dds) + (v2[4] * two.due + v2[3] * two.dds)
+                          + w.xi[k] * (xi_ule1 * dule1 + xi_ule2 * dule2);
+        if (st.lalfa) {
+            st.vdel[iv][k][1] = b.vsr[k + 1] * y.re_clmr + b.vsm[k + 1] * y.msq_clmr;
+        } else {
+            st.vdel[iv][k][1] = (v1[4] * one.u_a + v1[3] * one.d_a) + (v2[4] * two.u_a + v2[3] * two.d_a)
+                              + w.xi[k] * (xi_ule1 * st.uinv_a[0][2] + xi_ule2 * st.uinv_a[1][2]);
+        }
+
+        st.va[iv][k][0] = v2[1];
+        st.va[iv][k][1] = v2[2];
+        if (first_wake) {
+            st.vz[k][0]     = v1[1] * cte_cte1;
+            st.vz[k][1]     = v1[1] * cte_tte1 + v1[2];
+            st.vb[iv][k][0] = v1[1] * cte_cte2;
+            st.vb[iv][k][1] = v1[1] * cte_tte2 + v1[2];
+        } else {
+            st.vb[iv][k][0] = v1[1];
+            st.vb[iv][k][1] = v1[2];
+        }
+    }
+
+    if (b.tran) {
+        st.itran[is] = ibl;
+        st.tforce[is] = b.trforc;
+        st.xssitr[is] = b.xt;
+        const float str = (is == 0) ? (st.sst - b.xt) : (st.sst + b.xt);
+        const float chx = st.xte - st.xle, chy = st.yte - st.yle;
+        const float chsq = chx * chx + chy * chy;
+        const float xtr = seval(str, st.x, st.xp, st.s, st.n);
+        const float ytr = seval(str, st.y, st.yp, st.s, st.n);
+        st.xoctr[is] = ((xtr - st.xle) * chx + (ytr - st.yle) * chy) / chsq;
+        st.yoctr[is] = ((ytr - st.yle) * chx - (xtr - st.xle) * chy) / chsq;
+    }
+}
+
+inline void strict_stations(SolverState& st) {
+    auto& b = layer(st);
+    strict_stations_start(st);
     float ami = 0.0f, cti = 0.0f; // XFOIL keeps both from the last station that set them
     for (int is = 0; is < 2; ++is) {
-        float u1_a = 0.0f, d1_a = 0.0f;
-        float due1 = 0.0f, dds1 = 0.0f;
-        float d1_u1 = 0.0f, d1_m1 = 0.0f;
-
-        b.bule = 1.0f;
-        b.amcrit = st.acrit[is];
-        xifset(st, is);
-        b.tran = false;
-        b.turb = false;
-
-        const float xi_ule1 = (is == 0) ?  st.sst_go : -st.sst_go;
-        const float xi_ule2 = (is == 0) ? -st.sst_gp :  st.sst_gp;
-
+        StrictStation one;
+        strict_side(st, b, is);
         for (int ibl = 2; ibl <= st.nbl[is]; ++ibl) {
-            const int iv = st.isys[is][ibl];
-
-            b.simi = (ibl == 2);
-            b.wake = (ibl > st.iblte[is]);
-            b.tran = (ibl == st.itran[is]);
-            b.turb = (ibl > st.itran[is]);
-
-            const float xsi = st.xssi[is][ibl];
             if (ibl < st.itran[is]) ami = st.ctau[is][ibl];
             else                    cti = st.ctau[is][ibl];
-            const float uei = st.uedg[is][ibl];
-            const float thi = st.thet[is][ibl];
-            const float dsi = st.mass[is][ibl] / uei;
-            const float dswaki = b.wake ? st.wgap[ibl - st.iblte[is]] : 0.0f;
-
-            const float d2_m2 =  1.0f / uei;
-            const float d2_u2 = -dsi / uei;
-            const float u2_a = st.uinv_a[is][ibl];
-            const float d2_a = d2_u2 * u2_a;
-            const float due2 = uei - usav(is, ibl);
-            const float dds2 = d2_u2 * due2;
-
-            blprv(b, xsi, ami, cti, thi, dsi, dswaki, uei);
-            blkin(b);
+            strict_load(st, b, is, ibl, st.itran[is], ami, cti);
             if (b.tran) {
                 trchek2(b);
                 ami = b.s2.ampl;
             }
-
-            const bool first_wake = (ibl == st.iblte[is] + 1);
-            float cte_cte1 = 0, cte_cte2 = 0, cte_tte1 = 0, cte_tte2 = 0;
-            if (first_wake) {
-                const int t0 = st.iblte[0], t1 = st.iblte[1];
-                const float tte = st.thet[0][t0] + st.thet[1][t1];
-                const float dte = st.dstr[0][t0] + st.dstr[1][t1] + st.ante;
-                const float cte = (st.ctau[0][t0] * st.thet[0][t0] + st.ctau[1][t1] * st.thet[1][t1]) / tte;
-                tesys(b, cte, tte, dte);
-
-                y.dte_m[0] =  1.0f / st.uedg[0][t0];
-                y.dte_u[0] = -st.dstr[0][t0] / st.uedg[0][t0];
-                y.dte_m[1] =  1.0f / st.uedg[1][t1];
-                y.dte_u[1] = -st.dstr[1][t1] / st.uedg[1][t1];
-                cte_cte1 = st.thet[0][t0] / tte;
-                cte_cte2 = st.thet[1][t1] / tte;
-                cte_tte1 = (st.ctau[0][t0] - cte) / tte;
-                cte_tte2 = (st.ctau[1][t1] - cte) / tte;
-                due1 = 0.0f;
-                dds1 = y.dte_u[0] * (st.uedg[0][t0] - usav(0, t0)) + y.dte_u[1] * (st.uedg[1][t1] - usav(1, t1));
-            } else {
-                strict_interval(b);
-            }
-
-            st.tau[is][ibl]  = 0.5f * b.s2.r * b.s2.u * b.s2.u * b.s2.cf;
-            st.dis[is][ibl]  = 0.5f * b.s2.r * b.s2.u * b.s2.u * b.s2.u * b.s2.di * b.s2.hs;
-            st.ctq[is][ibl]  = b.s2.cq;
-            st.delt[is][ibl] = b.s2.de;
-            st.uslp[is][ibl] = 1.60f / (1.0f + b.s2.us);
-
-            auto& w = y.row[iv - 1];
-            w.kind = b.simi ? 1 : first_wake ? 2 : 0;
-            w.d1_u = d1_u1; w.d1_m = d1_m1;
-            w.d2_u = d2_u2; w.d2_m = d2_m2;
-            w.xi_ule1 = xi_ule1; w.xi_ule2 = xi_ule2;
-            for (int k = 0; k < 3; ++k) {
-                const float* v1 = b.vs1[k + 1];
-                const float* v2 = b.vs2[k + 1];
-                w.d1[k] = v1[3]; w.u1[k] = v1[4];
-                w.d2[k] = v2[3]; w.u2[k] = v2[4];
-                w.xi[k] = v1[5] + v2[5] + b.vsx[k + 1];
-
-                st.vdel[iv][k][0] = b.vsrez[k + 1] + (v1[4] * due1 + v1[3] * dds1) + (v2[4] * due2 + v2[3] * dds2)
-                                  + w.xi[k] * (xi_ule1 * dule1 + xi_ule2 * dule2);
-                if (st.lalfa) {
-                    st.vdel[iv][k][1] = b.vsr[k + 1] * y.re_clmr + b.vsm[k + 1] * y.msq_clmr;
-                } else {
-                    st.vdel[iv][k][1] = (v1[4] * u1_a + v1[3] * d1_a) + (v2[4] * u2_a + v2[3] * d2_a)
-                                      + w.xi[k] * (xi_ule1 * ule1_a + xi_ule2 * ule2_a);
-                }
-
-                st.va[iv][k][0] = v2[1];
-                st.va[iv][k][1] = v2[2];
-                if (first_wake) {
-                    st.vz[k][0]     = v1[1] * cte_cte1;
-                    st.vz[k][1]     = v1[1] * cte_tte1 + v1[2];
-                    st.vb[iv][k][0] = v1[1] * cte_cte2;
-                    st.vb[iv][k][1] = v1[1] * cte_tte2 + v1[2];
-                } else {
-                    st.vb[iv][k][0] = v1[1];
-                    st.vb[iv][k][1] = v1[2];
-                }
-            }
-
-            if (b.tran) {
-                b.turb = true;
-                st.itran[is] = ibl;
-                st.tforce[is] = b.trforc;
-                st.xssitr[is] = b.xt;
-                const float str = (is == 0) ? (st.sst - b.xt) : (st.sst + b.xt);
-                const float chx = st.xte - st.xle, chy = st.yte - st.yle;
-                const float chsq = chx * chx + chy * chy;
-                const float xtr = seval(str, st.x, st.xp, st.s, st.n);
-                const float ytr = seval(str, st.y, st.yp, st.s, st.n);
-                st.xoctr[is] = ((xtr - st.xle) * chx + (ytr - st.yle) * chy) / chsq;
-                st.yoctr[is] = ((ytr - st.yle) * chx - (xtr - st.xle) * chy) / chsq;
-            }
+            const StrictStation two = strict_moves(st, is, ibl);
+            strict_station_rows(st, b, is, ibl, one, two, false);
             b.tran = false;
-
             if (ibl == st.iblte[is]) {
                 b.turb = true;
                 b.wake = true;
                 blvar(b, 3);
                 blmid(b, 3);
             }
-
-            d1_u1 = d2_u2; d1_m1 = d2_m2;
-            u1_a = u2_a; d1_a = d2_a;
-            due1 = due2; dds1 = dds2;
+            one = two;
             b.s1 = b.s2;
         }
     }

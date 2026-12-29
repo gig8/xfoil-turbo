@@ -186,3 +186,14 @@ inline void dampl2(float hk, float th, float rt, float& ax, float& ax_hk, float&
     ax_rt = hfac * ax2_rt + (1.0f - hfac) * ax1_rt;
     ax_th = hfac * ax2_th + (1.0f - hfac) * ax1_th;
 }
+
+// XBLSYS asks DAMPL for the same end of an interval many times over. The same numbers in give the same bits out.
+inline void dampl_once(AmplMemo& m, int idamp, float hk, float t, float rt, float& ax, float& ax_hk, float& ax_t, float& ax_rt) {
+    if (m.from != 1 + idamp || fm::bits(m.hk) != fm::bits(hk) || fm::bits(m.t) != fm::bits(t) || fm::bits(m.rt) != fm::bits(rt)) {
+        m.from = 1 + idamp;
+        m.hk = hk; m.t = t; m.rt = rt;
+        if (idamp == 0) dampl(hk, t, rt, m.ax, m.ax_hk, m.ax_t, m.ax_rt);
+        else            dampl2(hk, t, rt, m.ax, m.ax_hk, m.ax_t, m.ax_rt);
+    }
+    ax = m.ax; ax_hk = m.ax_hk; ax_t = m.ax_t; ax_rt = m.ax_rt;
+}

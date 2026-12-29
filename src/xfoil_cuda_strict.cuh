@@ -24,7 +24,7 @@ __device__ __host__ __noinline__ float sin(float x);
 __device__ __host__ __noinline__ float cos(float x);
 __device__ __host__ __noinline__ float atan2(float y, float x);
 } // namespace xm
-__device__ __noinline__ void axset(float hk1, float t1, float rt1, float a1, float hk2, float t2, float rt2, float a2,
+__device__ __noinline__ void axset(AmplMemo& m1, AmplMemo& m2, float hk1, float t1, float rt1, float a1, float hk2, float t2, float rt2, float a2,
                                    float acrit, int idamp, bool strict, float& ax, float& ax_hk1, float& ax_t1, float& ax_rt1,
                                    float& ax_a1, float& ax_hk2, float& ax_t2, float& ax_rt2, float& ax_a2);
 __device__ __noinline__ void blkin(BLContext& b);
@@ -35,6 +35,15 @@ __device__ __noinline__ void trdif(BLContext& b);
 __device__ __noinline__ void trchek2(BLContext& b);
 __device__ __noinline__ void tesys(BLContext& b, float cte, float tte, float dte);
 __device__ __noinline__ void xifset(SolverState& st, int is);
+namespace slim {
+__device__ __forceinline__ void blkin(BLContext& b);
+__device__ __forceinline__ void blvar(BLContext& b, int ityp);
+__device__ __forceinline__ void blmid(BLContext& b, int ityp);
+__device__ __forceinline__ void bldif(BLContext& b, int ityp);
+__device__ __forceinline__ void trdif(BLContext& b);
+__device__ __forceinline__ void trchek2(BLContext& b);
+__device__ __forceinline__ void tesys(BLContext& b, float cte, float tte, float dte);
+} // namespace slim
 __device__ __noinline__ void strict_interval(BLContext& b);
 __device__ __noinline__ void mrcl(SolverState& st, float cls, float& m_cls, float& r_cls);
 __device__ __noinline__ void comset(SolverState& st);
@@ -46,7 +55,7 @@ __device__ __noinline__ void uicalc(SolverState& st);
 __device__ __noinline__ void hst(float hk, float rt, float msq, float& hs, float& hs_hk, float& hs_rt, float& hs_msq);
 __device__ __noinline__ void cft(float hk, float rt, float msq, float cffac, float& cf, float& cf_hk, float& cf_rt, float& cf_msq);
 __device__ __noinline__ void dampl_envelope(float hk, float th, float rt, bool extra, float& ax, float& ax_hk, float& ax_th, float& ax_rt);
-__device__ __noinline__ void gauss4(float z[5][6], float r[5]);
+__device__ __forceinline__ void gauss4(float z[5][6], float r[5]);
 __device__ __noinline__ float seval(float ss, const float* x, const float* xs, const float* s, int n);
 __device__ __noinline__ void dslim(float& dstr, float thet, float uedg, float msq, float hklim);
 __device__ __noinline__ void splind(const float* x, float* xs, const float* s, int n, float xs1, float xs2);
@@ -189,18 +198,45 @@ extern "C" __global__ void k_start(Batch b, const int* list, int n) {
     next_point(b, s, state(b, list[i]));
 }
 
-// MRCHUE and MRCHDU
-extern "C" __global__ void k_begin(Batch b, const int* list, int n) {
-    const int i = sweep_index();
-    if (i < 0 || i >= n) return;
-    Slot& s = b.slots[list[i]];
-    if (!s.active) return;
-    SolverState& st = state(b, list[i]);
-    STATION_ON_STACK(st);
-    if (!s.marching) strict_begin(st);
-    s.marching = strict_march(st, TURNS);
-    STATION_BACK(st);
-    if (!s.marching) fingerprint(b, s, st, 0);
+// MRCHUE and MRCHDU. The first half of the block marches the upper sides, the second half the lower sides and then the
+// wakes, so that threads in one warp do the same kind of work. Sweeps in one warp wait for each other, so the host puts
+// fewer of them in each, `lanes`, when the GPU has warps to spare.
+extern "C" __global__ void k_begin(Batch b, const int* list, int n, int lanes, int turns) {
+    const int half = blockDim.x / 2, is = threadIdx.x / half, t = threadIdx.x % half;
+    const int i = (blockIdx.x * (half / 32) + t / 32) * lanes + t % 32;
+    const bool mine = t % 32 < lanes && i < n && b.slots[list[i]].active;
+    Slot* const s = mine ? &b.slots[list[i]] : nullptr;
+    SolverState* const st = mine ? &state(b, list[i]) : nullptr;
+    if (mine && is == 1 && !s->marching) {
+        strict_begin(*st);
+        st->march_top = st->march;
+        st->march.is = 1;
+        st->bl_top = st->bl_kept;
+    }
+    __syncthreads();
+    BLContext c;
+    StrictMarch m;
+    bool waits = false;
+    if (mine) {
+        c = is == 0 ? st->bl_top : st->bl_kept;
+        m = is == 0 ? st->march_top : st->march;
+        waits = TwoMarches{*st, st->march_top, st->march}.low_waits();
+    }
+    __syncthreads();
+    if (mine) {
+        TwoMarches{*st, is == 0 ? m : st->march_top, is == 0 ? st->march : m}.side(c, is, waits, turns);
+        if (is == 0) st->march_top = m;
+    }
+    __syncthreads();
+    if (!mine) return;
+    if (is == 0) {
+        st->bl_top = c;
+    } else {
+        s->marching = TwoMarches{*st, st->march_top, m}.wake(c, turns);
+        st->march = m;
+        st->bl_kept = c;
+        if (!s->marching) fingerprint(b, *s, *st, 0);
+    }
 }
 
 // UESET, a thread for each station
@@ -221,18 +257,74 @@ extern "C" __global__ void k_ue(Batch b, const int* list) {
     if (r < nsys) strict_ue_row(st, r, Influence{st.dij_ptr, st.ld_dij, pan, vti}, mass);
 }
 
-// SETBL's loop over stations
-extern "C" __global__ void k_stations(Batch b, const int* list, int n) {
-    const int i = sweep_index();
-    if (i < 0 || i >= n) return;
-    Slot& s = b.slots[list[i]];
-    if (!ready(s)) return;
-    SolverState& st = state(b, list[i]);
-    if (!strict_has_system(st)) return;
-    STATION_ON_STACK(st);
-    strict_stations(st);
-    STATION_BACK(st);
-    fingerprint(b, s, st, 1);
+// SETBL's loop over stations, a thread for each. A station needs what blvar made of the one before it, which the threads
+// leave for each other in the place of VM. Where a side turns turbulent, trchek2 needs that first, and what it finds
+// decides how the station itself is treated, so that one thread a side comes second.
+extern "C" __global__ void k_stations(Batch b, const int* list) {
+    const int slot = list[blockIdx.x];
+    Slot& s = b.slots[slot];
+    SolverState& st = state(b, slot);
+    if (!ready(s) || !strict_has_system(st)) return;
+    const int r = threadIdx.x;
+    // XFOIL would take these from stations further back
+    if (st.itran[0] < 3 || st.itran[1] < 3 || st.iblte[0] < 3 || st.iblte[1] < 3) {
+        if (r == 0) {
+            STATION_ON_STACK(st);
+            strict_stations(st);
+            STATION_BACK(st);
+            fingerprint(b, s, st, 1);
+        }
+        return;
+    }
+    __shared__ float ampl[2]; // where each side turns
+    if (r == 0) strict_stations_start(st);
+    const bool mine = r < st.nsys;
+    int is = 0, ibl = 2;
+    if (mine) strict_station(st, r, is, ibl);
+    const int itran = st.itran[is], ld = b.ld;
+    const bool turns = mine && ibl == itran;
+    float* const kept = b.vm + blockIdx.x * b.vm_floats + r;
+    BLContext c = st.bl_kept;
+    const auto finish = [&] { // blvar, and what the next station will see
+        blvar(c, strict_type(c));
+        const bool te = ibl == st.iblte[is];
+        BLStation own;
+        if (te) { own = c.s2; blvar(c, 3); }
+        const float* const from = reinterpret_cast<const float*>(&c.s2);
+        for (int i = 0; i < STATION_FLOATS; ++i) kept[i * ld] = from[i];
+        if (te) c.s2 = own;
+    };
+    const auto before = [&] {
+        float* const to = reinterpret_cast<float*>(&c.s1);
+        for (int i = 0; i < STATION_FLOATS; ++i) to[i] = kept[i * ld - 1];
+    };
+    if (mine) {
+        strict_side(st, c, is);
+        const float ami = ibl < itran ? st.ctau[is][ibl] : st.ctau[is][itran - 1];
+        const float cti = ibl >= itran ? st.ctau[is][ibl]
+                        : is == 1 && st.nbl[0] >= st.itran[0] ? st.ctau[0][st.nbl[0]] : 0.0f;
+        strict_load(st, c, is, ibl, itran, ami, cti);
+        if (!turns) finish();
+    }
+    __syncthreads();
+    if (turns) {
+        before();
+        trchek2(c);
+        ampl[is] = c.s2.ampl;
+        finish();
+    }
+    __syncthreads();
+    if (mine) {
+        StrictStation one;
+        if (ibl > 2) {
+            if (!turns) before();
+            if (ibl > itran) c.s1.ampl = c.s2.ampl = ampl[is];
+            one = strict_moves(st, is, ibl - 1);
+        }
+        strict_station_rows(st, c, is, ibl, one, strict_moves(st, is, ibl), true);
+    }
+    __syncthreads();
+    if (r == 0) fingerprint(b, s, st, 1);
 }
 
 // VM, BLSOLV and the sums of UPDATE. The two right-hand sides are carried as two more columns of VM: XFOIL

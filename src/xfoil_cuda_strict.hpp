@@ -371,7 +371,7 @@ inline bool run(CudaRuntime& rt, Module& m, const std::vector<AirfoilData>& airf
     b.n_jobs = static_cast<int>(gjobs.size());
     b.ld = (rows + 2 + 31) / 32 * 32;
     b.state_bytes = static_cast<long long>(m.state_bytes);
-    b.vm_floats = 3ll * rows * b.ld;
+    b.vm_floats = std::max<long long>(3ll * rows, STATION_FLOATS) * b.ld; // k_stations keeps its stations there
 
     // As many sweeps at once as there is free memory for, leaving some for the stacks and for others on this GPU.
     size_t free_bytes = 0, total = 0;
@@ -402,6 +402,11 @@ inline bool run(CudaRuntime& rt, Module& m, const std::vector<AirfoilData>& airf
     const auto serial = [&](CUfunction f) { // one thread a sweep
         void* args[] = {&b, const_cast<CUdeviceptr*>(&d_list), &n};
         ok = ok && rt.cuLaunchKernel(f, (n + 4 * LANES - 1) / (4 * LANES), 1, 1, 128, 1, 1, 0, rt.stream, args, nullptr) == 0;
+    };
+    const auto march = [&](CUfunction f) { // two threads a sweep, in blocks of two warps for each side
+        int lanes = std::clamp((n + WARPS - 1) / WARPS, 1, LANES), turns = TURNS;
+        void* args[] = {&b, const_cast<CUdeviceptr*>(&d_list), &n, &lanes, &turns};
+        ok = ok && rt.cuLaunchKernel(f, (n + 2 * lanes - 1) / (2 * lanes), 1, 1, 128, 1, 1, 0, rt.stream, args, nullptr) == 0;
     };
     const auto wide = [&](CUfunction f, int most) { // one block a sweep, so many at a time
         for (int i = 0; i < n; i += most) {
@@ -449,9 +454,9 @@ inline bool run(CudaRuntime& rt, Module& m, const std::vector<AirfoilData>& airf
         }
         for (int k = 0; k < 5; ++k) {
             const auto before = clk::now();
-            if (k == 0) serial(m.begin);
+            if (k == 0) march(m.begin);
             else if (k == 1) wide(m.ue, n);
-            else if (k == 2) serial(m.stations);
+            else if (k == 2) wide(m.stations, matrices);
             else if (k == 3) wide(m.solve, matrices);
             else serial(m.end);
             if (trace && trace->timed) {

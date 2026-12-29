@@ -263,15 +263,24 @@ struct StationInRegisters {
     explicit StationInRegisters(BLStation& s) : home(s), here(s) {}
     ~StationInRegisters() { home = here; }
 };
+#define XFOIL_STATION_READ(name, from) const BLStation name = from
 #define XFOIL_STATION(name, from) StationInRegisters name##_in(from); BLStation& name = name##_in.here
 #else
 #define XFOIL_STATION(name, from) auto& name = from
+#define XFOIL_STATION_READ(name, from) const auto& name = from
 #endif
 
 // Local BL interval solver context (replaces COMMON /V_VAR*/, /V_SYS/, /V_INT/)
+// What DAMPL last gave at one end of an interval (strict mode)
+struct AmplMemo {
+    int   from = 0; // 1 + idampv, or 0 when there is nothing yet
+    float hk = 0, t = 0, rt = 0, ax = 0, ax_hk = 0, ax_t = 0, ax_rt = 0;
+};
+
 struct BLContext {
     BLParams par;
     BLStation s1{}, s2{};
+    AmplMemo  ampl1, ampl2;
 
     // V_VARA
     float cfm = 0, cfm_ms = 0, cfm_re = 0;
@@ -312,6 +321,7 @@ struct StrictMarch {
     float xsi, uei, thi, dsi, ami, cti, dswaki;
     float ueref, hkref, sens, sennew, htarg, dmax;
     float tte, dte, cte;
+    float xiforc[2];          // where each side is tripped
 };
 
 // Full thread-local solver state for one active airfoil/polar solve
@@ -475,6 +485,8 @@ struct SolverState {
 #ifdef XFOIL_DEVICE
     BLContext* bl_at; // fast memory while a stage runs, bl_kept between stages
     BLContext  bl_kept;
+    BLContext  bl_top;      // while the marches run, the upper side has a thread and a layer of its own
+    StrictMarch march_top;
 #else
     BLContext bl;
 #endif

@@ -1349,9 +1349,9 @@ inline void dslim(float& dstr, float thet, float /*uedg*/, float msq, float hkli
     dstr += dh * thet;
 }
 
-inline void xifset(SolverState& st, int is) {
+inline void xifset(const SolverState& st, BLContext& b, int is) {
     if (st.xstrip[is] >= 1.0f) {
-        layer(st).xiforc = st.xssi[is][st.iblte[is]];
+        b.xiforc = st.xssi[is][st.iblte[is]];
         return;
     }
     float chx = st.xte - st.xle;
@@ -1371,7 +1371,7 @@ inline void xifset(SolverState& st, int is) {
         } else {
             str = st.sst + (st.s[1] - st.sst) * (-st.xstrip[0]);
         }
-        layer(st).xiforc = mit_min(XFOIL_STRICT, st.sst - str, st.xssi[0][st.iblte[0]]);
+        b.xiforc = mit_min(XFOIL_STRICT, st.sst - str, st.xssi[0][st.iblte[0]]);
     } else {
         float str;
         if (st.xstrip[1] >= 0.0f) {
@@ -1380,12 +1380,13 @@ inline void xifset(SolverState& st, int is) {
         } else {
             str = st.sst + (st.s[st.n] - st.sst) * (-st.xstrip[1]);
         }
-        layer(st).xiforc = mit_min(XFOIL_STRICT, str - st.sst, st.xssi[1][st.iblte[1]]);
+        b.xiforc = mit_min(XFOIL_STRICT, str - st.sst, st.xssi[1][st.iblte[1]]);
     }
-    if (layer(st).xiforc < 0.0f) {
-        layer(st).xiforc = st.xssi[is][st.iblte[is]];
+    if (b.xiforc < 0.0f) {
+        b.xiforc = st.xssi[is][st.iblte[is]];
     }
 }
+inline void xifset(SolverState& st, int is) { xifset(st, layer(st), is); }
 
 #ifndef XFOIL_DEVICE // strict mode has its own, in xfoil_march_strict.hpp
 inline void mrchue(SolverState& st) {

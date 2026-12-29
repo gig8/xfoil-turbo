@@ -11,10 +11,20 @@ namespace xfoil {
 namespace XFOIL_COMPUTE_NS {
 #endif
 
+#if !XFOIL_STRICT // the original mode only has to compile this
+#ifdef XFOIL_COMPUTE_NS
+namespace slim = ::xfoil::XFOIL_COMPUTE_NS;
+#else
+namespace slim = ::xfoil;
+#endif
+#endif
+
 // BLSYS, with each routine called in one place.
-inline void strict_interval(BLContext& b) {
-    const int type = b.wake ? 3 : (b.turb || b.tran) ? 2 : 1;
-    blvar(b, type);
+inline int strict_type(const BLContext& b) { return b.wake ? 3 : (b.turb || b.tran) ? 2 : 1; }
+
+// The equations between two stations, both of which have been through blvar
+inline void strict_interval_equations(BLContext& b) {
+    const int type = strict_type(b);
     blmid(b, type);
     if (b.simi) b.s1 = b.s2;
     if (b.tran) trdif(b);
@@ -33,6 +43,30 @@ inline void strict_interval(BLContext& b) {
     }
 }
 
+inline void strict_interval(BLContext& b) {
+    blvar(b, strict_type(b));
+    strict_interval_equations(b);
+}
+
+// The marches' own: only rows 1 to 3 and the columns before X, which is all they read
+inline void march_interval(BLContext& b) {
+    const int type = strict_type(b);
+    slim::blvar(b, type);
+    if (b.simi) {
+        blmid(b, type);
+        b.s1 = b.s2;
+        bldif(b, 0);
+        for (int k = 1; k <= 3; ++k)
+            for (int l = 1; l <= 4; ++l) b.vs2[k][l] = b.vs1[k][l] + b.vs2[k][l];
+    } else if (b.tran) {
+        slim::trdif(b);
+    } else {
+        slim::blmid(b, type);
+        slim::bldif(b, type);
+    }
+    for (int k = 1; k <= 3; ++k) b.vs2[k][4] = b.vs2[k][4] * b.s2.u_uei;
+}
+
 // first: MRCHUE, which builds the layers for a given edge velocity, has to run before MRCHDU
 inline void march_start(StrictMarch& m, bool first) {
     m = StrictMarch{};
@@ -43,7 +77,8 @@ inline void march_start(StrictMarch& m, bool first) {
 inline void march_side(SolverState& st, BLContext& b, StrictMarch& m) {
     const int is = m.is;
     b.amcrit = st.acrit[is];
-    xifset(st, is);
+    xifset(st, b, is);
+    m.xiforc[is] = b.xiforc;
     b.bule = 1.0f;
     b.tran = false;
     b.turb = false;
@@ -74,7 +109,13 @@ inline void march_station(SolverState& st, BLContext& b, StrictMarch& m) {
     m.htarg = 2.0f;
     m.ueref = 1.0f;
     m.hkref = 2.0f;
-    if (m.building) return;
+    if (m.building) {
+        if (ibl == st.iblte[is] + 1) { // the wake starts from both sides
+            m.thi = st.thet[0][st.iblte[0]] + st.thet[1][st.iblte[1]];
+            m.dsi = st.dstr[0][st.iblte[0]] + st.dstr[1][st.iblte[1]] + st.ante;
+        }
+        return;
+    }
     m.thi = st.thet[is][ibl];
     m.dsi = st.dstr[is][ibl];
     if (ibl < m.itrold) { // else ami stays what the last station left
@@ -89,7 +130,7 @@ inline void march_station(SolverState& st, BLContext& b, StrictMarch& m) {
 
 inline void march_transition(SolverState& st, BLContext& b, StrictMarch& m) {
     if (b.simi || b.turb) return;
-    trchek2(b);
+    slim::trchek2(b);
     m.ami = b.s2.ampl;
     st.itran[m.is] = b.tran ? m.ibl : m.ibl + 2;
 }
@@ -233,14 +274,12 @@ inline void march_give_up(SolverState& st, BLContext& b, StrictMarch& m) {
         if (!m.building) m.uei = st.uedg[is][ibm];
         else m.uei = ibl < st.nbl[is] ? 0.5f * (st.uedg[is][ibl - 1] + st.uedg[is][ibl + 1]) : st.uedg[is][ibl];
     }
-    blprv(b, m.xsi, m.ami, m.cti, m.thi, m.dsi, m.dswaki, m.uei);
-    blkin(b);
+    slim::blprv(b, m.xsi, m.ami, m.cti, m.thi, m.dsi, m.dswaki, m.uei);
+    slim::blkin(b);
     march_transition(st, b, m);
     const int type = (ibl < st.itran[is]) ? 1 : 2; // then the wake's values over these
-    blvar(b, type);
-    if (b.wake) blvar(b, 3);
-    blmid(b, type);
-    if (b.wake) blmid(b, 3);
+    slim::blvar(b, type);
+    if (b.wake) slim::blvar(b, 3);
 }
 
 inline void march_store(SolverState& st, BLContext& b, StrictMarch& m) {
@@ -251,14 +290,9 @@ inline void march_store(SolverState& st, BLContext& b, StrictMarch& m) {
     st.dstr[is][ibl] = m.dsi;
     st.uedg[is][ibl] = m.uei;
     st.mass[is][ibl] = m.dsi * m.uei;
-    st.tau[is][ibl]  = 0.5f * b.s2.r * b.s2.u * b.s2.u * b.s2.cf;
-    st.dis[is][ibl]  = 0.5f * b.s2.r * b.s2.u * b.s2.u * b.s2.u * b.s2.di * b.s2.hs;
-    st.ctq[is][ibl]  = b.s2.cq;
-    st.delt[is][ibl] = b.s2.de;
-    st.tstr[is][ibl] = b.s2.hs * b.s2.t;
 
-    blprv(b, m.xsi, m.ami, m.cti, m.thi, m.dsi, m.dswaki, m.uei);
-    blkin(b);
+    slim::blprv(b, m.xsi, m.ami, m.cti, m.thi, m.dsi, m.dswaki, m.uei);
+    slim::blkin(b);
     b.s1 = b.s2;
     if (b.tran || ibl == st.iblte[is]) {
         b.turb = true;
@@ -266,19 +300,15 @@ inline void march_store(SolverState& st, BLContext& b, StrictMarch& m) {
         st.xssitr[is] = b.xt;
     }
     b.tran = false;
-    if (m.building && ibl == st.iblte[is]) {
-        m.thi = st.thet[0][st.iblte[0]] + st.thet[1][st.iblte[1]];
-        m.dsi = st.dstr[0][st.iblte[0]] + st.dstr[1][st.iblte[1]] + st.ante;
-    }
 }
 
-// One try. False once both sides are done.
-inline bool march_turn(SolverState& st, BLContext& b, StrictMarch& m) {
+// One try. True once the station is done, and then m stands at the next one.
+inline bool march_try(SolverState& st, BLContext& b, StrictMarch& m) {
     if (m.itbl == 0) march_station(st, b, m);
     ++m.itbl;
     const int is = m.is, ibl = m.ibl;
-    blprv(b, m.xsi, m.ami, m.cti, m.thi, m.dsi, m.dswaki, m.uei);
-    blkin(b);
+    slim::blprv(b, m.xsi, m.ami, m.cti, m.thi, m.dsi, m.dswaki, m.uei);
+    slim::blkin(b);
     march_transition(st, b, m);
     if (m.building && b.tran && m.cti <= 0.0f) { m.cti = 0.03f; b.s2.s = m.cti; }
 
@@ -287,9 +317,9 @@ inline bool march_turn(SolverState& st, BLContext& b, StrictMarch& m) {
         m.tte = st.thet[0][t] + st.thet[1][u];
         m.dte = st.dstr[0][t] + st.dstr[1][u] + st.ante;
         m.cte = (st.ctau[0][t] * st.thet[0][t] + st.ctau[1][u] * st.thet[1][u]) / m.tte;
-        tesys(b, m.cte, m.tte, m.dte);
+        slim::tesys(b, m.cte, m.tte, m.dte);
     } else {
-        strict_interval(b);
+        march_interval(b);
     }
 
     bool found = false, stepped = true;
@@ -305,12 +335,18 @@ inline bool march_turn(SolverState& st, BLContext& b, StrictMarch& m) {
         m.dsi = dsw + m.dswaki;
         found = m.dmax <= (m.building ? 1.0e-5f : 5.0e-6f);
     }
-    if (!found && m.itbl < 25) return true;
+    if (!found && m.itbl < 25) return false;
 
     if (!found) march_give_up(st, b, m);
     march_store(st, b, m);
     m.itbl = 0;
-    if (++m.ibl <= st.nbl[is]) return true;
+    ++m.ibl;
+    return true;
+}
+
+// XFOIL's order, for one thread: the upper side, then the lower side and the wake. False once both marches are done.
+inline bool march_turn(SolverState& st, BLContext& b, StrictMarch& m) {
+    if (!march_try(st, b, m) || m.ibl <= st.nbl[m.is]) return true;
     m.ibl = 2;
     if (++m.is < 2) return true;
     m.is = 0;
@@ -320,6 +356,38 @@ inline bool march_turn(SolverState& st, BLContext& b, StrictMarch& m) {
     st.lblini = true;
     return true;
 }
+
+// The same marches for two threads. A side needs nothing from the other before the wake, with one exception: when the
+// lower side was turbulent from its second station on, its first station takes the amplification the upper side ended with.
+struct TwoMarches {
+    SolverState& st;
+    StrictMarch &top, &low;
+
+    bool top_done() const { return top.ibl > st.iblte[0]; }
+    bool low_waits() const { return !low.building && low.ibl == 2 && low.itbl == 0 && st.itran[1] <= 2 && !top_done(); }
+
+    // Up to so many tries on one side as far as the trailing edge. The other thread does the other side.
+    void side(BLContext& b, int is, bool waits, int turns) {
+        StrictMarch& m = is == 0 ? top : low;
+        if (is == 1 && waits) return;
+        if (is == 1 && !m.building && m.ibl == 2 && m.itbl == 0 && st.itran[1] <= 2) m.ami = top.ami;
+        while (m.ibl <= st.iblte[is] && turns-- > 0) march_try(st, b, m);
+    }
+
+    // The wake, by the thread of the lower side, with both sides at rest. False once both marches are done.
+    bool wake(BLContext& b, int turns) {
+        if (!top_done() || low.ibl <= st.iblte[1]) return true;
+        while (low.ibl <= st.nbl[1] && turns-- > 0) march_try(st, b, low);
+        if (low.ibl <= st.nbl[1]) return true;
+        low.xiforc[0] = top.xiforc[0]; // SETBL reads both here
+        if (!low.building) return false;
+        top.building = low.building = false;
+        top.ami = 0.0f;
+        top.ibl = low.ibl = 2;
+        st.lblini = true;
+        return true;
+    }
+};
 
 #ifdef XFOIL_COMPUTE_NS
 } // namespace XFOIL_COMPUTE_NS

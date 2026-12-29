@@ -255,18 +255,69 @@ class Writer:
 
 
 def once(text):
-    """XBLSYS works two things out twice with the same arguments. The second time, take the first result."""
+    """XBLSYS works some things out again with the same arguments. Then take the first result."""
     def swap(old, new):
         nonlocal text
         assert text.count(old) == 1, old
         text = text.replace(old, new)
     power = "fm::pow(tr2, -1.0f / b.gm1bl)"
-    swap(f"    s2.r = b.rstbl * {power};\n", f"    const float tr2_power = {power};\n    s2.r = b.rstbl * tr2_power;\n")
+    swap(f"    s2.r = b.rstbl * {power};\n", f"    const float tr2_power = tr2 == 1.0f ? 1.0f : {power};\n    s2.r = b.rstbl * tr2_power;\n")
     swap(f"b.rstbl_ms * {power}", "b.rstbl_ms * tr2_power")
     first = "        cft(s2.hk, s2.rt, s2.m, p.cffac, s2.cf, cf2_hk2, cf2_rt2, cf2_m2);\n"
     swap(first, first + "        cf2t = s2.cf; cf2t_hk2 = cf2_hk2; cf2t_rt2 = cf2_rt2; cf2t_m2 = cf2_m2;\n")
     swap("        cft(s2.hk, s2.rt, s2.m, p.cffac, cf2t, cf2t_hk2, cf2t_rt2, cf2t_m2);\n", "")
+    swap("""    if (idamp == 0) {
+        dampl(hk1, t1, rt1, ax1, ax1_hk1, ax1_t1, ax1_rt1);
+        dampl(hk2, t2, rt2, ax2, ax2_hk2, ax2_t2, ax2_rt2);
+    } else {
+        dampl2(hk1, t1, rt1, ax1, ax1_hk1, ax1_t1, ax1_rt1);
+        dampl2(hk2, t2, rt2, ax2, ax2_hk2, ax2_t2, ax2_rt2);
+    }
+""", """    dampl_once(m1, idamp, hk1, t1, rt1, ax1, ax1_hk1, ax1_t1, ax1_rt1);
+    dampl_once(m2, idamp, hk2, t2, rt2, ax2, ax2_hk2, ax2_t2, ax2_rt2);
+""")
+    swap("inline void axset(float hk1", "inline void axset(AmplMemo& m1, AmplMemo& m2, float hk1")
+    assert text.count("axset(s1.hk") == 3
+    text = text.replace("axset(s1.hk", "axset(b.ampl1, b.ampl2, s1.hk")
     return text
+
+
+def slim(text):
+    """The same routines for the marches, which read no derivative by Mach or Reynolds number and, apart from the first
+    station and the turbulent part of the transition interval, none at the station before. Lines that only set such
+    values are left out. The lines that stay are the same."""
+    def body(name):
+        i = text.index(f"inline void {name}(")
+        return text[i:text.index("\n}\n", i) + 3]
+
+    def without(code, unread):
+        def dead(line):
+            m = re.fullmatch(r"\s*((?:b\.)?[\w.]+(?:\[\w+\])*) = .*;", line)
+            return m and re.fullmatch(unread, m[1])
+        return "\n".join(line for line in code.split("\n") if not dead(line))
+
+    def swap(code, old, new, times=1):
+        assert code.count(old) == times, (old, code.count(old))
+        return code.replace(old, new)
+
+    station = r"s[12]\.\w+_(?:ms|re)|s2\.u_ms"
+    rows = r"b\.vs1\[\w\]\[\w\]|b\.vs[mrx]\[\w\]"
+    out = {n: without(body(n), station) for n in ("blprv", "blkin", "blvar")}
+    out["blmid"] = without(body("blmid"), station + r"|b\.cfm_(?:ms|re)")
+    bldif = without(body("bldif"), rows)
+    for s in ("s1", "s2"):
+        out["blmid"] = swap(out["blmid"], f"XFOIL_STATION({s}, b.{s});", f"auto& {s} = b.{s};")
+        bldif = swap(bldif, f"XFOIL_STATION({s}, b.{s});", f"XFOIL_STATION_READ({s}, b.{s});")
+    # trdif reads rows 2 and 3 alone of its laminar part, and row 1 is the amplification
+    out["bldif"] = swap(bldif, "    } else if (ityp == 1) {\n        axset", "    } else if (ityp == 1 && b.tran) {\n    } else if (ityp == 1) {\n        axset")
+    trdif = without(body("trdif"), rows + r"|bl1\[k\]\[\w\]|bt1\[k\]\[\w\]|b[lt][mrx]\[k\]|b[lt]2\[k\]\[5\]")
+    trdif = swap(trdif, "l <= 5; ++l", "l <= 4; ++l", trdif.count("l <= 5; ++l"))
+    i = trdif.rindex("bldif(b, 2)")
+    out["trdif"] = trdif[:i] + "full_" + trdif[i:]
+    trchek2 = without(body("trchek2"), r"b\.xt_(?:a1|x1|t1|d1|u1|x2|ms|re|xf)")
+    out["trchek2"] = swap(trchek2, "        blkin(b);\n", "        if (fm::bits(tt) != fm::bits(c2sav.t) || fm::bits(dt) != fm::bits(c2sav.d) || fm::bits(ut) != fm::bits(c2sav.u)) blkin(b);\n")
+    out["tesys"] = body("tesys")
+    return "\ninline void full_bldif(BLContext& b, int ityp) { bldif(b, ityp); }\nnamespace slim { // for the marches, without what they do not read\n" + "\n".join(out.values()) + "} // namespace slim\n"
 
 
 def main():
@@ -293,7 +344,8 @@ def main():
           "// Strict mode only. Included inside the strict copy's namespace by xfoil_bl.hpp.\n\n"
           "inline float sq(float x) { return x * x; }\ninline float cube(float x) { return x * x * x; }\n")
     w = Writer(names)
-    print(once("\n".join(w.routine(r, body[r]) for r in ROUTINES)), end="")
+    text = once("\n".join(w.routine(r, body[r]) for r in ROUTINES))
+    print(text + slim(text), end="")
 
 
 main()

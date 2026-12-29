@@ -12,9 +12,14 @@ namespace cuda_strict {
 constexpr int LANES = XFOIL_LANES;
 // Tries of the marches in one go. A sweep that needs more goes on in the next, and the others need not wait for it.
 #ifndef XFOIL_TURNS
-#define XFOIL_TURNS 200
+#define XFOIL_TURNS 400
 #endif
 constexpr int TURNS = XFOIL_TURNS;
+// With fewer sweeps than this in the marches, each gets a warp to itself.
+#ifndef XFOIL_WARPS
+#define XFOIL_WARPS 164
+#endif
+constexpr int WARPS = XFOIL_WARPS;
 constexpr int MAX_ROWS = 256; // stations on both sides and the wake together: one thread for each
 
 // The fields of AirfoilData that init_solver_state reads, under the same names.
@@ -48,6 +53,8 @@ struct Slot {
     bool active, stop; // stop: this point has no further iteration
     bool marching;     // in the marches; the later stages leave the sweep alone
 };
+
+constexpr int STATION_FLOATS = sizeof(BLStation) / sizeof(float);
 
 struct Batch {
     const Airfoil* airfoils;
