@@ -120,6 +120,14 @@ inline void pangen(AirfoilData& af, const PanelParams& pp = PanelParams{}) {
     segspl(af.xb, af.xbp, af.sb, nb);
     segspl(af.yb, af.ybp, af.sb, nb);
 
+    // Each corner (double point) adds a node below, so leave room for them.
+    int corners = 0;
+    for (int ib = 1; ib < nb; ++ib) corners += af.sb[ib] == af.sb[ib + 1] && af.sb[ib] < af.sb[nb];
+    if (n + corners > IQX) {
+        n = std::max(20, IQX - corners);
+        std::fprintf(stderr, "%d corners leave room for %d of the %d panel nodes requested.\n", corners, n, pp.npan);
+    }
+
     float sbref = 0.5f * (af.sb[nb] - af.sb[1]);
 
     std::vector<float> w1(5 * IBX + 10, 0.0f);
@@ -260,7 +268,7 @@ inline void pangen(AirfoilData& af, const PanelParams& pp = PanelParams{}) {
         }
         snew[nn] = af.sb[nb];
     } else {
-        int nfrac1 = (n * ible) / nb;
+        int nfrac1 = std::max(1, (n * ible) / nb); // 0 would index before the array
         nn1 = ipfac * (nfrac1 - 1) + 1;
         float dsavg1 = (af.sble - af.sb[1]) / (static_cast<float>(nn1 - 2) + rtf);
         snew[1] = af.sb[1];
@@ -353,7 +361,7 @@ inline void pangen(AirfoilData& af, const PanelParams& pp = PanelParams{}) {
     }
 
     // Check for corners (double points) in buffer airfoil
-    for (int ib = 1; ib <= nb - 1; ++ib) {
+    for (int ib = 1; ib <= nb - 1 && n < IQX; ++ib) {
         if (af.sb[ib] == af.sb[ib + 1]) {
             float xbcorn = af.xb[ib];
             float ybcorn = af.yb[ib];
