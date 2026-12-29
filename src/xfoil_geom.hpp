@@ -554,6 +554,10 @@ inline bool load_airfoil_points(AirfoilData& af, const float* x_in, const float*
     segspl(af.yb, af.ybp, af.sb, af.nb);
     if (do_pane) {
         pangen(af, pp);
+    } else if (af.nb > IQX) { // more points than panel nodes fit: XFOIL asks for PANE here
+        std::fprintf(stderr, "%s has %d points, more than the %d panel limit. Paneling it with %d nodes.\n",
+                     name.c_str(), af.nb, IQX, pp.npan);
+        pangen(af, pp);
     } else {
         af.n = af.nb;
         for (int i = 1; i <= af.n; ++i) {
@@ -839,7 +843,8 @@ inline void flap_sss(float ss, float& s1, float& s2, float del, float xbf, float
 }
 
 // Exact port of GDES FLAP (deflects buffer airfoil and repanels if requested)
-inline void gdes_flap(AirfoilData& af, float xhinge, float yhinge, float deg_down,
+// Returns false, with the airfoil unchanged, when the new points would not fit.
+inline bool gdes_flap(AirfoilData& af, float xhinge, float yhinge, float deg_down,
                       bool repanel = true, const PanelParams& pp = PanelParams{}) {
     int& nb = af.nb;
     scalc(af.xb, af.yb, af.sb, nb);
@@ -853,7 +858,7 @@ inline void gdes_flap(AirfoilData& af, float xhinge, float yhinge, float deg_dow
     sinvrt(bots, xbf, af.xb, af.xbp, af.sb, nb);
 
     float rdef = deg_down * DTOR_F;
-    if (rdef == 0.0f) return;
+    if (rdef == 0.0f) return true;
 
     bool insid = inside_airfoil(af.xb, af.yb, nb, xbf, ybf);
     float atop = 0.0f, abot = 0.0f;
@@ -942,6 +947,15 @@ inline void gdes_flap(AirfoilData& af, float xhinge, float yhinge, float deg_dow
             lb2new = true;
         }
     }
+
+    // Count the points before anything moves. A hinge far outside the airfoil asks for very many.
+    auto arc_points = [&](float x, float y) {
+        const float dsnew = std::fabs(rdef) * std::sqrt((x - xbf) * (x - xbf) + (y - ybf) * (y - ybf));
+        return 1.5f * dsnew / dsavg + 1.0f;
+    };
+    const float added = (atop == 0.0f ? arc_points(xt1, yt1) : 3.0f) + (abot == 0.0f ? arc_points(xb1, yb1) : 3.0f);
+    const int removed = std::max(it1 - it2 - 1, 0) + std::max(ib2 - ib1 - 1, 0);
+    if (!(static_cast<float>(nb - removed) + added <= static_cast<float>(IBX))) return false; // also when not a number
 
     float sind = std::sin(rdef), cosd = std::cos(rdef);
     for (int i = 1; i <= nb; ++i) {
@@ -1049,6 +1063,7 @@ inline void gdes_flap(AirfoilData& af, float xhinge, float yhinge, float deg_dow
     segspl(af.xb, af.xbp, af.sb, nb);
     segspl(af.yb, af.ybp, af.sb, nb);
     if (repanel) pangen(af, pp);
+    return true;
 }
 
 // Modify trailing edge gap (GDES TGAP)
