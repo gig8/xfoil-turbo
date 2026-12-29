@@ -463,14 +463,24 @@ extern "C" __global__ void k_solve(Batch b, const int* list) {
         for (int c = tid; c < nc; c += T) if (c > last) {
             float e[G];
             for (int p = 0; p < G; ++p) e[p] = P[p][c];
+            // Several rows at a time, so that a thread waits for memory once for all of them
+            constexpr int R = 6;
             #pragma unroll 1
-            for (int q = from; q < to; ++q) {
-                bool any = false;
-                for (int p = 0; p < G; ++p) any |= t[q][p] != 0.0f; // a NaN counts
-                if (!any) continue;
-                float w = A[q * ld + c];
-                for (int p = 0; p < G; ++p) if (t[q][p] != 0.0f) w = w - t[q][p] * e[p];
-                A[q * ld + c] = w;
+            for (int q0 = from; q0 < to; q0 += R) {
+                float w[R];
+                bool any[R];
+                #pragma unroll
+                for (int i = 0; i < R; ++i) {
+                    any[i] = false;
+                    if (q0 + i < to) for (int p = 0; p < G; ++p) any[i] |= t[q0 + i][p] != 0.0f; // a NaN counts
+                }
+                #pragma unroll
+                for (int i = 0; i < R; ++i) if (any[i]) w[i] = A[(q0 + i) * ld + c];
+                #pragma unroll
+                for (int i = 0; i < R; ++i) if (any[i])
+                    for (int p = 0; p < G; ++p) if (t[q0 + i][p] != 0.0f) w[i] = w[i] - t[q0 + i][p] * e[p];
+                #pragma unroll
+                for (int i = 0; i < R; ++i) if (any[i]) A[(q0 + i) * ld + c] = w[i];
             }
         }
         __syncthreads(); // P and t are free again
