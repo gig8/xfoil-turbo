@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Making xfoil-turbo give the same answers as XFOIL</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1"><style>body{max-width:46em;margin:2em auto;font:17px/1.6 Georgia,serif;padding:0 1em;color:#222}h1,h2,h3{line-height:1.25}table{border-collapse:collapse;display:block;overflow-x:auto}td,th{border:1px solid #bbb;padding:.4em .7em;vertical-align:top;text-align:left}pre{background:#f4f4f4;padding:.8em;overflow:auto}</style>
+</head>
+<body>
+<h1 id="making-xfoil-turbo-give-the-same-answers-as-xfoil">Making
+xfoil-turbo give the same answers as XFOIL</h1>
+<p><em>29 December 2026</em></p>
+<p>XFOIL has been the common reference for airfoils at low speed for
+many years. People compare new results with old ones, and the comparison
+is useful only while the program stays the same. xfoil-turbo, written by
+Feng Tian, solves the same equations much faster. This page describes a
+setting for it, called <code>mode</code>, that gives the same results as
+XFOIL 6.99. It also explains why the two programs differed, although
+both follow the same method.</p>
+<h2 id="how-to-use-it">How to use it</h2>
+<p>In Python:</p>
+<pre><code>xt.PolarConfig(re=1e6, mode=&quot;windows-6.99&quot;)</code></pre>
+<p>On the command line:</p>
+<pre><code>xfoil_turbo --mode windows-6.99 &lt; script.txt</code></pre>
+<p>The default is <code>mode="original"</code>, which is Feng Tian’s
+solver. Both modes are in one library, so nobody needs a second build.
+The XFOIL mode runs on the CPU only at present.</p>
+<h2 id="what-the-same-means-here">What “the same” means here</h2>
+<p>A computer keeps a number of this kind in 32 bits. We say that two
+results are the same when all 32 bits agree. That is a stricter test
+than comparing printed values, since a small difference early in a
+calculation can grow later and change whether a point converges.</p>
+<p>The reference is the source code in <code>XFOIL6.99.zip</code> from
+the MIT page, compiled with gfortran 13 on Linux. It is not the
+ready-made <code>xfoil.exe</code>. That program came from a different
+compiler, which rounds some steps differently, so its last digits are
+not always the same as those of its own source.</p>
+<h2 id="results">Results</h2>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Test</th>
+<th>Outcome</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Whole angle and lift sweeps, 1,000 random cases from the UIUC
+collection</td>
+<td>995 the same at every iteration. MIT’s program hung in the other
+5.</td>
+</tr>
+<tr class="even">
+<td>Long command sessions with geometry changes, 110 random scripts</td>
+<td>108 the same. In 1 MIT’s program crashed, and 1 script was
+faulty.</td>
+</tr>
+<tr class="odd">
+<td>The 60 airfoils used while writing the mode, every point that either
+program solves</td>
+<td>The same 3,253 points solved, and no clear difference in lift or
+drag.</td>
+</tr>
+</tbody>
+</table>
+<p>XFOIL hangs when a calculation breaks down and it tries to draw an
+infinite drag on its plot. We traced this in two cases and assume that
+the others are the same.</p>
+<p>It is also useful to see how far each program lies from the
+ready-made <code>xfoil.exe</code>. We call a point clearly different
+when the lift coefficient differs by more than 0.01 or the drag
+coefficient by more than 0.0005.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Compared with <code>xfoil.exe</code>, 60 airfoils</th>
+<th>Clearly different points</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>xfoil-turbo, original mode</td>
+<td>76 of 3,152 (2.4%)</td>
+</tr>
+<tr class="even">
+<td>xfoil-turbo, <code>windows-6.99</code> mode</td>
+<td>57 of 3,093 (1.8%)</td>
+</tr>
+<tr class="odd">
+<td>XFOIL’s own source, compiled with gfortran</td>
+<td>57 of 3,093 (1.8%)</td>
+</tr>
+</tbody>
+</table>
+<p>The last two lines agree because the two programs give the same
+results. The 1.8% that remains is the effect of the compiler alone.</p>
+<h2 id="why-the-results-differed">Why the results differed</h2>
+<h3 id="the-solver-takes-shorter-steps">The solver takes shorter
+steps</h3>
+<p>XFOIL solves a large set of equations at every iteration. The
+original mode saves time here. It uses a faster approximate solution at
+first, keeps some of the work from one iteration for the next, and
+changes to XFOIL’s full method when a point is difficult. Near stall,
+where a point may or may not converge, a different path can end in a
+different place. The XFOIL mode uses the full method every time.</p>
+<h3 id="the-rules-for-stopping-are-different">The rules for stopping are
+different</h3>
+<p>XFOIL stops a sweep after four failures in a row. It also allows five
+more iterations for each point in a sweep than for a single point. The
+original mode stops a point early when the numbers grow very large, and
+it may then try the point again from the beginning. The XFOIL mode
+follows XFOIL’s rules.</p>
+<h3 id="some-steps-in-the-boundary-layer-were-not-quite-the-same">Some
+steps in the boundary layer were not quite the same</h3>
+<p>When a station in the wake fails to converge, XFOIL starts it again
+from the station before it. The original mode starts from the station
+itself. XFOIL also carries one value, the growth of small disturbances,
+from one station to the next where the original mode sets it to zero.
+These matter mainly at points that are hard to solve.</p>
+<h3 id="the-order-of-additions-matters">The order of additions
+matters</h3>
+<p>A computer rounds after each step, so adding three numbers in a
+different order can change the last digit. Modern processors can also
+multiply and add in one step, with one rounding where XFOIL has two. The
+XFOIL mode keeps XFOIL’s order throughout, and it does not use the
+combined step.</p>
+<p>One case took some time to find. XFOIL computes the ratio of specific
+heats less one as 1.4 minus 1.0, and in single precision the result is
+0.39999998. We had written 0.4, and every case with a Mach number above
+zero was different in the last digits.</p>
+<h3 id="one-value-in-xfoil-is-never-set">One value in XFOIL is never
+set</h3>
+<p>XFOIL uses a very small lower limit for the speed at the edge of the
+boundary layer. The limit is called <code>UEPS</code>, and the Windows
+source uses it without giving it a value. It is zero in our reference
+build. We do not know what it is in <code>xfoil.exe</code>. In a test of
+4,560 points the choice changed 4, and none of those 4 converged with
+either value.</p>
+<h2 id="which-one-is-better">Which one is better?</h2>
+<p>The XFOIL mode is the right choice when results must agree with
+earlier XFOIL work. The original mode is faster, and it solves somewhat
+more points. That does not show that the extra points are correct, and
+we have not compared either mode with wind tunnel data. We hope to
+measure speed and accuracy properly and to report them here.</p>
+<h2 id="faults-we-found-on-the-way">Faults we found on the way</h2>
+<ul>
+<li><strong>In xfoil-turbo,</strong> four kinds of input could write
+past the end of an array: a file with very many points, a flap with a
+hinge far from the airfoil, an airfoil with nearly all its points on one
+side, and a panel count above the limit. We have changed our copy so
+that all four are handled safely in both modes.</li>
+<li><strong>In xfoil-turbo,</strong> the solver leaves out one step when
+the number of stations is one more than a multiple of 16. The default of
+160 panels is not affected. The original mode still has this fault. It
+needs more iterations in those cases, and in our test we saw no clearly
+wrong answer.</li>
+<li><strong>In XFOIL,</strong> a change of thickness or camber in the
+GDES menu can affect the current airfoil although it was never applied.
+The XFOIL mode reproduces this, because its purpose is to agree with
+XFOIL.</li>
+</ul>
+<h2 id="limits">Limits</h2>
+<ul>
+<li>The last digits depend on the mathematics library of the system. We
+tested two versions of the Linux library, and the mode followed XFOIL on
+both. On a Mac one case gave the same printed values in 9 iterations
+where Linux took 7, so we do not claim exact agreement there.</li>
+<li>When a calculation breaks down, the sign of an invalid number may
+differ.</li>
+<li>The inverse design menus (MDES and QDES), blending and the camber
+menu have not been compared.</li>
+<li>The GPU has only the original mode.</li>
+</ul>
+<h2 id="thanks">Thanks</h2>
+<p>XFOIL is the work of Mark Drela and Harold Youngren, and xfoil-turbo
+is the work of Feng Tian. This study was done with the help of Claude
+Code, an AI coding assistant, which wrote most of the code and ran the
+tests.</p>
+</body>
+</html>
