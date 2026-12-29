@@ -166,11 +166,12 @@ we have not compared either mode with wind tunnel data. We hope to
 measure speed and accuracy properly and to report them here.</p>
 <h2 id="faults-we-found-on-the-way">Faults we found on the way</h2>
 <ul>
-<li><strong>In xfoil-turbo,</strong> four kinds of input could write
+<li><strong>In xfoil-turbo,</strong> several kinds of input could write
 past the end of an array: a file with very many points, a flap with a
 hinge far from the airfoil, an airfoil with nearly all its points on one
-side, and a panel count above the limit. We have changed our copy so
-that all four are handled safely in both modes.</li>
+side, and a panel count that is out of range or is pushed past the limit
+by sharp corners. We have changed our copy so that these are handled
+safely in both modes.</li>
 <li><strong>In xfoil-turbo,</strong> the solver leaves out one step when
 the number of stations is one more than a multiple of 16. The default of
 160 panels is not affected. The original mode still has this fault. It
