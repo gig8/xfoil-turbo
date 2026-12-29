@@ -1,0 +1,54 @@
+name: Apple Silicon
+
+on:
+  push:
+    branches: [test/apple-silicon]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      XFOIL_DISABLE_GPU: "1"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.12"
+      - name: Machine
+        run: |
+          uname -m
+          if [ "$RUNNER_OS" = macOS ]; then
+            sysctl -n machdep.cpu.brand_string hw.ncpu
+            brew install libomp
+            echo "OpenMP_ROOT=$(brew --prefix libomp)" >> "$GITHUB_ENV"
+          fi
+          c++ --version
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DXFOIL_USE_DISPATCH=OFF
+          cmake --build build --parallel 3
+      - name: Core and feature checks
+        if: ${{ !cancelled() }}
+        run: |
+          ./build/verify_core
+          ./build/verify_features
+      - name: Python tests
+        if: ${{ !cancelled() }}
+        run: |
+          python -m pip install -q numpy pytest
+          export XFOIL_TURBO_LIB="$(ls "$PWD"/build/libxfoil_turbo.* | head -1)" PYTHONPATH="$PWD/python"
+          python -m pytest -q tests/test_python_api.py tests/test_reference_guard.py
+      - name: Print one polar
+        if: ${{ !cancelled() }}
+        run: printf 'NACA 2412\nOPER\nVISC 1e6\nASEQ 0 10 1\n\nQUIT\n' | ./build/xfoil_turbo | grep 'CL ='
