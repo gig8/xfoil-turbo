@@ -126,7 +126,7 @@ def test_modified_amplification_cpu():
 def test_modified_amplification_gpu():
     if not xt.cuda_init():
         if os.environ.get("XFOIL_TEST_REQUIRE_GPU") == "1":
-            raise AssertionError(f"GPU required: {xt.cuda_device_info()}")
+            raise AssertionError(f"GPU required, found: {xt.cuda_device_name()}")
         import pytest
         pytest.skip("CUDA is not available")
     check_modified_amplification("gpu")
