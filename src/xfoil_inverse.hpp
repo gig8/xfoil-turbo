@@ -146,6 +146,7 @@ inline void gdes_norm(AirfoilData& af, bool repanel = true, const PanelParams& p
     segspl(af.yb, af.ybp, af.sb, nb);
     af.lgamu = af.lqaij = af.ladij = false;
     if (repanel) pangen(af, pp);
+    else af.paneled = false;
 }
 
 // Scale buffer airfoil by (xfac, yfac) (exact xgdes.f SCAL)
@@ -168,6 +169,7 @@ inline void gdes_scale(AirfoilData& af, float xfac, float yfac,
     segspl(af.yb, af.ybp, af.sb, nb);
     af.lgamu = af.lqaij = af.ladij = false;
     if (repanel) pangen(af, pp);
+    else af.paneled = false;
 }
 
 // Rotate buffer airfoil clockwise by deg_cw degrees (exact xgdes.f ADEG / ROTATE)
@@ -187,6 +189,7 @@ inline void gdes_rotate(AirfoilData& af, float deg_cw,
     segspl(af.yb, af.ybp, af.sb, nb);
     af.lgamu = af.lqaij = af.ladij = false;
     if (repanel) pangen(af, pp);
+    else af.paneled = false;
 }
 
 // Derotate buffer airfoil so chord line is horizontal (exact xgdes.f DERO)
@@ -248,6 +251,7 @@ inline void gdes_lerad(AirfoilData& af, float rfac, float doc = 1.0f,
     segspl(af.yb, af.ybp, af.sb, nb);
     af.lgamu = af.lqaij = af.ladij = false;
     if (repanel) pangen(af, pp);
+    else af.paneled = false;
 }
 
 // Scale thickness by tfac and camber by cfac (exact GDES TFAC / TSET)
@@ -289,6 +293,7 @@ inline void gdes_camb_thick(AirfoilData& af, float tfac, float cfac,
     segspl(af.yb, af.ybp, af.sb, nb);
     af.lgamu = af.lqaij = af.ladij = false;
     if (repanel) pangen(af, pp);
+    else af.paneled = false;
 }
 
 // Set target max thickness and/or camber directly (negative value keeps current)
@@ -866,6 +871,7 @@ inline QdesResult qdes_mixed_inverse(
     ncalc(af.x, af.y, af.s, n, af.nx, af.ny);
     apcalc(af);
     af.lgamu = af.lqaij = af.ladij = false;
+    af.paneled = false;
     return res_out;
 }
 
@@ -1272,6 +1278,7 @@ struct MdesSession {
         segspl(af.yb, af.ybp, af.sb, af.nb);
         af.lgamu = af.lqaij = af.ladij = false;
         if (repanel) pangen(af, pp);
+        else af.paneled = false;
         return conv;
     }
 };

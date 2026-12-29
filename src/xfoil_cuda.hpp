@@ -1,8 +1,6 @@
 #pragma once
 #include "xfoil_solver.hpp"
-#ifdef XFOIL_USE_DISPATCH
 #include "xfoil_dispatch.hpp"
-#endif
 #ifdef XFOIL_USE_EMBEDDED_CUDA
 #include "xfoil_cuda_embedded.hpp"
 #endif
@@ -61,10 +59,11 @@ inline std::vector<std::vector<PolarPoint>>
 cuda_solve_batch_cpu(std::vector<AirfoilData>& airfoils, const std::vector<PolarJob>& jobs,
                      int num_threads = 0, bool share_wakes = true) {
 #ifdef XFOIL_USE_DISPATCH
-    return xfoil::dispatch::get_ops().solve_batch_cpu(airfoils, jobs, num_threads, share_wakes);
+    const auto original = xfoil::dispatch::get_ops().solve_batch_cpu;
 #else
-    return xfoil::solve_batch_cpu(airfoils, jobs, num_threads, share_wakes);
+    const auto original = &xfoil::solve_batch_cpu;
 #endif
+    return xfoil::dispatch::solve_batch_by_mode(original, airfoils, jobs, num_threads, share_wakes);
 }
 
 inline void cuda_solve_cpu_subset(const std::vector<AirfoilData>& airfoils,

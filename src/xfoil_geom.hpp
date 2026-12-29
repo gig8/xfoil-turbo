@@ -5,6 +5,9 @@
 #include <cstdio>
 
 namespace xfoil {
+#if XFOIL_STRICT && defined(XFOIL_COMPUTE_NS) // the strict copy keeps its own version
+namespace XFOIL_COMPUTE_NS {
+#endif
 
 inline void lefind(float& sle, const float* x, const float* xp, const float* y, const float* yp, const float* s, int n) {
     float dseps = (s[n] - s[1]) * 1.0e-5f;
@@ -409,6 +412,8 @@ inline void pangen(AirfoilData& af, const PanelParams& pp = PanelParams{}) {
     tecalc(af);
     ncalc(af.x, af.y, af.s, n, af.nx, af.ny);
     apcalc(af);
+    af.paneled = true;
+    af.panel_params = pp;
 }
 
 inline bool generate_naca(AirfoilData& af, int ides, const PanelParams& pp = PanelParams{}) {
@@ -432,11 +437,16 @@ inline bool generate_naca(AirfoilData& af, int ides, const PanelParams& pp = Pan
             else xx[i] = 1.0f - anp * frac * std::pow(1.0f - frac, an) - std::pow(1.0f - frac, anp);
 
             float xi = xx[i];
+#if XFOIL_STRICT // XFOIL takes the powers first
+            const float x2 = xi * xi, x3 = x2 * xi, x4 = x2 * x2;
+            yt[i] = (0.29690f * std::sqrt(xi) - 0.12600f * xi - 0.35160f * x2 + 0.28430f * x3 - 0.10150f * x4) * t / 0.20f;
+#else
             yt[i] = (0.29690f * std::sqrt(xi)
                    - 0.12600f * xi
                    - 0.35160f * xi * xi
                    + 0.28430f * xi * xi * xi
                    - 0.10150f * xi * xi * xi * xi) * t / 0.20f;
+#endif
             if (xi < p) {
                 yc[i] = (m / (p * p)) * (2.0f * p * xi - xi * xi);
             } else {
@@ -474,16 +484,27 @@ inline bool generate_naca(AirfoilData& af, int ides, const PanelParams& pp = Pan
             else xx[i] = 1.0f - anp * frac * std::pow(1.0f - frac, an) - std::pow(1.0f - frac, anp);
 
             float xi = xx[i];
+#if XFOIL_STRICT // XFOIL takes the powers first
+            const float x2 = xi * xi, x3 = x2 * xi, x4 = x2 * x2;
+            yt[i] = (0.29690f * std::sqrt(xi) - 0.12600f * xi - 0.35160f * x2 + 0.28430f * x3 - 0.10150f * x4) * t / 0.20f;
+#else
             yt[i] = (0.29690f * std::sqrt(xi)
                    - 0.12600f * xi
                    - 0.35160f * xi * xi
                    + 0.28430f * xi * xi * xi
                    - 0.10150f * xi * xi * xi * xi) * t / 0.20f;
+#endif
             if (!reflex) {
                 if (xi < m) {
+#if XFOIL_STRICT
+                    yc[i] = (c / 6.0f) * (x3 - 3.0f * m * x2 + m * m * (3.0f - m) * xi);
+                } else {
+                    yc[i] = (c / 6.0f) * (m * m * m) * (1.0f - xi);
+#else
                     yc[i] = (c / 6.0f) * (xi * xi * xi - 3.0f * m * xi * xi + m * m * (3.0f - m) * xi);
                 } else {
                     yc[i] = (c / 6.0f) * m * m * m * (1.0f - xi);
+#endif
                 }
             } else {
                 float om = 1.0f - m;
@@ -521,6 +542,8 @@ inline bool generate_naca(AirfoilData& af, int ides, const PanelParams& pp = Pan
     af.ybf = 0.0f;
     af.lbflap = false;
     af.lflap = false;
+    af.naca = ides;
+    af.naca_mark = buffer_mark(af);
 
     pangen(af, pp);
     return true;
@@ -542,6 +565,7 @@ inline bool load_airfoil_points(AirfoilData& af, const float* x_in, const float*
         int ip = (i == af.nb) ? 1 : i + 1;
         area += 0.5f * (af.yb[i] + af.yb[ip]) * (af.xb[i] - af.xb[ip]);
     }
+    af.lclock = area < 0.0f;
     if (area < 0.0f) {
         for (int i = 1; i <= af.nb / 2; ++i) {
             std::swap(af.xb[i], af.xb[af.nb - i + 1]);
@@ -559,6 +583,7 @@ inline bool load_airfoil_points(AirfoilData& af, const float* x_in, const float*
                      name.c_str(), af.nb, IQX, pp.npan);
         pangen(af, pp);
     } else {
+        af.paneled = false;
         af.n = af.nb;
         for (int i = 1; i <= af.n; ++i) {
             af.x[i] = af.xb[i];
@@ -763,7 +788,7 @@ inline bool inside_airfoil(const float* x, const float* y, int n, float xf, floa
         float xb1 = x[i] - xf, yb1 = y[i] - yf;
         float xb2 = x[ip] - xf, yb2 = y[ip] - yf;
         float dif = (xb1 * xb1 + yb1 * yb1) * (xb2 * xb2 + yb2 * yb2);
-        if (dif == 0.0f) return true;
+        if (!XFOIL_STRICT && dif == 0.0f) return true; // XFOIL divides 0/0 here, and so calls such a point outside
         angle += (xb1 * yb2 - yb1 * xb2) / std::sqrt(dif);
     }
     return std::fabs(angle) > 1.0f;
@@ -847,9 +872,11 @@ inline void flap_sss(float ss, float& s1, float& s2, float del, float xbf, float
 inline bool gdes_flap(AirfoilData& af, float xhinge, float yhinge, float deg_down,
                       bool repanel = true, const PanelParams& pp = PanelParams{}) {
     int& nb = af.nb;
+#if !XFOIL_STRICT // XFOIL works from the splines it has
     scalc(af.xb, af.yb, af.sb, nb);
     segspl(af.xb, af.xbp, af.sb, nb);
     segspl(af.yb, af.ybp, af.sb, nb);
+#endif
 
     float xbf = xhinge, ybf = yhinge;
     float tops = af.sb[1] + (af.xb[1] - xbf);
@@ -857,7 +884,11 @@ inline bool gdes_flap(AirfoilData& af, float xhinge, float yhinge, float deg_dow
     sinvrt(tops, xbf, af.xb, af.xbp, af.sb, nb);
     sinvrt(bots, xbf, af.xb, af.xbp, af.sb, nb);
 
+#if XFOIL_STRICT
+    float rdef = deg_down * PI_F / 180.0f;
+#else
     float rdef = deg_down * DTOR_F;
+#endif
     if (rdef == 0.0f) return true;
 
     bool insid = inside_airfoil(af.xb, af.yb, nb, xbf, ybf);
@@ -1063,6 +1094,7 @@ inline bool gdes_flap(AirfoilData& af, float xhinge, float yhinge, float deg_dow
     segspl(af.xb, af.xbp, af.sb, nb);
     segspl(af.yb, af.ybp, af.sb, nb);
     if (repanel) pangen(af, pp);
+    else af.paneled = false;
     return true;
 }
 
@@ -1094,6 +1126,7 @@ inline void gdes_tgap(AirfoilData& af, float doc, float blend_dist = 0.8f,
         af.yb[i] += sgn * dgap * tfac * dyn;
     }
     if (repanel) pangen(af, pp);
+    else af.paneled = false;
 }
 
 // Exact port of GDES CADD / AREFINE from xgdes.f / xgeom.f
@@ -1184,7 +1217,11 @@ inline int gdes_cadd(AirfoilData& af, float atol_deg = -1.0f, int ispl = 1,
     segspl(af.yb, af.ybp, af.sb, af.nb);
     af.lgamu = af.lqaij = af.ladij = false;
     if (repanel) pangen(af, pp);
+    else af.paneled = false;
     return added;
 }
 
+#if XFOIL_STRICT && defined(XFOIL_COMPUTE_NS)
+} // namespace XFOIL_COMPUTE_NS
+#endif
 } // namespace xfoil

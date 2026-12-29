@@ -3,8 +3,18 @@
 #include <cstdint>
 #include <cstring>
 #include <algorithm>
+#include <memory>
 #include <string>
 #include <vector>
+
+// Strict mode is its own copy of the solver (xfoil_kernels_base_strict.cpp), built into
+// the same library on every platform. XFOIL_STRICT is 1 only inside that copy, so the
+// original copies hold no strict code and keep their rounding bit for bit.
+#ifdef XFOIL_STRICT_COPY
+#define XFOIL_STRICT 1
+#else
+#define XFOIL_STRICT 0
+#endif
 
 namespace xfoil {
 
@@ -55,16 +65,6 @@ struct BLParams {
 };
 
 // Paneling parameters
-struct PanelParams {
-    int   npan   = 160;
-    float cvpar  = 1.0f;
-    float cterat = 0.15f;
-    float ctrrat = 0.2f;
-    float xsref1 = 1.0f;
-    float xsref2 = 1.0f;
-    float xpref1 = 1.0f;
-    float xpref2 = 1.0f;
-};
 
 // Operating condition for a single point or polar
 struct PolarConfig {
@@ -80,6 +80,7 @@ struct PolarConfig {
     int   idamp     = 0;     // 0: DAMPL, 1: DAMPL2
     bool  lvisc     = true;
     bool  use_schur = true;  // Exact Schur-complement BLSOLV (vs legacy BLSOLV)
+    bool  strict    = false; // Follow XFOIL's own iteration and sweep rules (CPU only)
 };
 
 // Single converged/attempted operating point result
@@ -105,6 +106,17 @@ struct PolarJob {
 };
 
 // Airfoil geometry + cached inviscid operators (reusable across all Re/Ma/alpha!)
+struct PanelParams {
+    int   npan   = 160;
+    float cvpar  = 1.0f;
+    float cterat = 0.15f;
+    float ctrrat = 0.2f;
+    float xsref1 = 1.0f;
+    float xsref2 = 1.0f;
+    float xpref1 = 1.0f;
+    float xpref2 = 1.0f;
+};
+
 struct AirfoilData {
     std::string name;
 
@@ -120,6 +132,9 @@ struct AirfoilData {
     float thickb = 0.0f, cambrb = 0.0f;
     float xbf = 0.0f, ybf = 0.0f;
     bool  lbflap = false;
+    bool  lclock = false; // the file listed the points clockwise
+    bool  ends_shared = false;  // strict: xle, yle, xte and yte hold the buffer airfoil's values, see gdes::share_chord
+    bool  chord_shared = false; // strict: and so does chord
 
     // Paneled airfoil (1-based: 1..n)
     int   n = 0;
@@ -142,6 +157,21 @@ struct AirfoilData {
 
     // Cached geometry-only inviscid panel operators (independent of alpha, Re, Ma!)
     // Row-major 0-based (n+1) x ld_n for AVX-512 LU
+    // How x, y were made: pangen with panel_params, or given as they are. Strict mode panels again in XFOIL's order.
+    bool  paneled = false;
+    int   naca = 0;           // NACA number the buffer points were generated from (0: other source)
+    uint64_t naca_mark = 0;   // fingerprint of those points, to notice later edits
+    PanelParams panel_params;
+    struct StrictBuffer { // the buffer airfoil with the same edits made in XFOIL's order of operations
+        uint64_t mark = 0; // fingerprint of the points above that it belongs to
+        int nb = 0;
+        std::vector<float> xb, yb, xbp, ybp, sb;
+        float xbf = 0.0f, ybf = 0.0f;
+        bool lbflap = false;
+    };
+    std::shared_ptr<const StrictBuffer> strict_buffer;
+    bool  strict_ops = false; // panels and operators below were built by strict mode
+
     bool  lgamu = false;
     bool  lqaij = false;
     bool  ladij = false;
@@ -152,6 +182,21 @@ struct AirfoilData {
     float qinvu_air[IQX + 2][2]{};  // 1-based 1..n
     std::vector<float> dij_air;     // n * ld_n, row-major DIJ(0..n-1, 0..n-1)
 };
+
+// Fingerprint of the buffer points.
+inline uint64_t buffer_mark(const AirfoilData& af) {
+    uint64_t h = 1469598103934665603ull;
+    const auto add = [&](const float* v) {
+        for (int i = 1; i <= af.nb; ++i) {
+            uint32_t u;
+            std::memcpy(&u, &v[i], sizeof u);
+            h = (h ^ u) * 1099511628211ull;
+        }
+    };
+    add(af.xb);
+    add(af.yb);
+    return h;
+}
 
 // Cached wake + full DIJ for a specific (Airfoil, alpha_rad, waklen)
 // Reusable across ALL (Re, Ma, Ncrit, Xtr) at the same (Airfoil, alpha)!
@@ -294,6 +339,12 @@ struct SolverState {
     float yoctr[2]{0.0f, 0.0f};
     float xssitr[2]{0.0f, 0.0f};
     int   retyp = 1, matyp = 1, idamp = 0;
+    bool  strict = false;
+    bool  cl_command = false; // strict: XFOIL's CL command skips SPECAL, which CSEQ runs
+    bool  cli_command = false; // strict: XFOIL's CLI command fixes the inviscid CL, then keeps that angle
+    bool  recalc = false;     // strict: XFOIL's "!" command iterates on from where it stopped
+    bool  alfa_given = false; // strict sweep: use alfa_next as it is, as ASEQ does
+    float alfa_next  = 0.0f;  // radians
     float waklen = 1.0f, vaccel = 0.01f;
 
     float rmsbl = 0, rmxbl = 0, rlx = 1.0f;

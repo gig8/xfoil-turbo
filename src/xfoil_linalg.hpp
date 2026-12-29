@@ -1,8 +1,10 @@
 #pragma once
+#include "xfoil_types.hpp"
 #include <cmath>
 #include <cstring>
 #include <algorithm>
 #include <cstdint>
+#include <vector>
 
 #if defined(__AVX512F__) || defined(__AVX2__)
 #include <immintrin.h>
@@ -47,7 +49,8 @@ inline void gauss4(float z[5][6], float r[5]) {
         float amax = std::fabs(z[np][np]);
         for (int n = np1; n <= 4; ++n) {
             float v = std::fabs(z[n][np]);
-            if (v > amax) { amax = v; nx = n; }
+            // MIT's arithmetic IF also takes the row when the comparison is not a number.
+            if (XFOIL_STRICT ? !(v - amax <= 0.0f) : v > amax) { amax = v; nx = n; }
         }
         float pivot = 1.0f / z[nx][np];
         z[nx][np] = z[np][np];
@@ -80,6 +83,75 @@ inline void gauss4(float z[5][6], float r[5]) {
 }
 
 // AVX-512 / scalar row-major rank-1 update: y[0..len-1] -= alpha * x[0..len-1]
+#if XFOIL_STRICT
+// XFOIL's LUDCMP: LU factors with each row weighed by its largest entry when picking the pivot.
+// a is n x n by rows, 0-based. The sums run in the order of the Fortran.
+inline void ludcmp(float* a, int n, int ld, int* indx) {
+    std::vector<float> vv(n), col(n);
+    const auto at = [&](int i, int j) -> float& { return a[static_cast<size_t>(i) * ld + j]; };
+    for (int i = 0; i < n; ++i) {
+        float aamax = 0.0f;
+        for (int j = 0; j < n; ++j) aamax = std::fmax(std::fabs(at(i, j)), aamax);
+        vv[i] = 1.0f / aamax;
+    }
+    for (int j = 0; j < n; ++j) {
+        for (int i = 0; i < n; ++i) col[i] = at(i, j); // the column being worked on
+        for (int i = 0; i < j; ++i) {
+            float sum = col[i];
+            for (int k = 0; k < i; ++k) sum = sum - at(i, k) * col[k];
+            col[i] = sum;
+        }
+        float aamax = 0.0f;
+        int imax = j;
+        for (int i = j; i < n; ++i) {
+            float sum = col[i];
+            for (int k = 0; k < j; ++k) sum = sum - at(i, k) * col[k];
+            col[i] = sum;
+            const float dum = vv[i] * std::fabs(sum);
+            if (dum >= aamax) { imax = i; aamax = dum; }
+        }
+        for (int i = 0; i < n; ++i) at(i, j) = col[i];
+        if (j != imax) {
+            for (int k = 0; k < n; ++k) std::swap(at(imax, k), at(j, k));
+            vv[imax] = vv[j];
+        }
+        indx[j] = imax;
+        if (j != n - 1) {
+            const float dum = 1.0f / at(j, j);
+            for (int i = j + 1; i < n; ++i) at(i, j) = at(i, j) * dum;
+        }
+    }
+}
+
+// XFOIL's BAKSUB for each of the nrhs columns of b (n rows, stored by rows).
+inline void baksub(const float* a, int n, int ld, const int* indx, float* b, int nrhs, int ldb) {
+    std::vector<float> x(n);
+    for (int c = 0; c < nrhs; ++c) {
+        for (int i = 0; i < n; ++i) x[i] = b[static_cast<size_t>(i) * ldb + c];
+        int ii = -1;
+        for (int i = 0; i < n; ++i) {
+            const float* row = a + static_cast<size_t>(i) * ld;
+            const int ll = indx[i];
+            float sum = x[ll];
+            x[ll] = x[i];
+            if (ii >= 0) {
+                for (int j = ii; j < i; ++j) sum = sum - row[j] * x[j];
+            } else if (sum != 0.0f) {
+                ii = i;
+            }
+            x[i] = sum;
+        }
+        for (int i = n - 1; i >= 0; --i) {
+            const float* row = a + static_cast<size_t>(i) * ld;
+            float sum = x[i];
+            for (int j = i + 1; j < n; ++j) sum = sum - row[j] * x[j];
+            x[i] = sum / row[i];
+        }
+        for (int i = 0; i < n; ++i) b[static_cast<size_t>(i) * ldb + c] = x[i];
+    }
+}
+#endif
+
 inline void axpy_neg(float* __restrict y, const float* __restrict x, float alpha, int len) {
     int j = 0;
 #ifdef __AVX512F__

@@ -71,7 +71,7 @@ inline void psilin(const AirfoilData& af,
         float rs1 = rx1 * rx1 + ry1 * ry1;
         float rs2 = rx2 * rx2 + ry2 * ry2;
 
-        float sgn = (io >= 1 && io <= n) ? 1.0f : (yy >= 0.0f ? 1.0f : -1.0f);
+        float sgn = (io >= 1 && io <= n) ? 1.0f : (XFOIL_STRICT ? std::copysign(1.0f, yy) : (yy >= 0.0f ? 1.0f : -1.0f));
 
         float g1 = 0.0f, t1 = 0.0f;
         if (io != jo && rs1 > 0.0f) {
@@ -118,9 +118,16 @@ inline void psilin(const AirfoilData& af,
                 psi_ni += HOPI_F * (psigni * sigte + pgamni * gamte);
             }
             if (dzdg) {
+#if XFOIL_STRICT // XFOIL adds the source and vortex parts one after the other
+                dzdg[jo] = dzdg[jo] - HOPI_F * psig * scs * 0.5f;
+                dzdg[jp] = dzdg[jp] + HOPI_F * psig * scs * 0.5f;
+                dzdg[jo] = dzdg[jo] + HOPI_F * pgam * sds * 0.5f;
+                dzdg[jp] = dzdg[jp] - HOPI_F * pgam * sds * 0.5f;
+#else
                 float c = HOPI_F * (-psig * scs * 0.5f + pgam * sds * 0.5f);
                 dzdg[jo] += c;
                 dzdg[jp] -= c;
+#endif
             }
             if (dqdg) {
                 float c = HOPI_F * (psigni * 0.5f * scs - pgamni * 0.5f * sds);
@@ -250,6 +257,12 @@ inline void psilin(const AirfoilData& af,
 // Fused dual-normal PSILIN for XYWAKE: computes both (psi_x, psi_y) in ONE pass!
 inline void psilin_grad(const AirfoilData& af, const float* gam, float alfa, float qinf,
                         int io, float xi, float yi, float& psi_x, float& psi_y) {
+#if XFOIL_STRICT // XYWAKE calls PSILIN once for each direction
+    psilin(af, gam, nullptr, alfa, qinf, io, xi, yi, 1.0f, 0.0f, false,
+           nullptr, &psi_x, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+    psilin(af, gam, nullptr, alfa, qinf, io, xi, yi, 0.0f, 1.0f, false,
+           nullptr, &psi_y, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+#else
     const int n = af.n;
     const float seps = (af.s[n] - af.s[1]) * 1.0e-5f;
     const float cosa = std::cos(alfa);
@@ -331,6 +344,7 @@ inline void psilin_grad(const AirfoilData& af, const float* gam, float alfa, flo
     (void)io;
     psi_x = px - qinf * sina;
     psi_y = py + qinf * cosa;
+#endif
 }
 
 // Exact port of PSWLIN (wake source panel influence on node io)
@@ -365,7 +379,7 @@ inline void pswlin(const float* X, const float* Y, const float* APANEL, int n, i
         float rs1 = rx1 * rx1 + ry1 * ry1;
         float rs2 = rx2 * rx2 + ry2 * ry2;
 
-        float sgn = (io >= n + 1 && io <= n + nw) ? 1.0f : (yy >= 0.0f ? 1.0f : -1.0f);
+        float sgn = (io >= n + 1 && io <= n + nw) ? 1.0f : (XFOIL_STRICT ? std::copysign(1.0f, yy) : (yy >= 0.0f ? 1.0f : -1.0f));
 
         float g1 = 0.0f, t1 = 0.0f;
         if (io != jo && rs1 > 0.0f) {
@@ -446,8 +460,37 @@ inline void pswlin(const float* X, const float* Y, const float* APANEL, int n, i
 }
 
 // Compute and cache geometry-only inviscid operators (GGCALC + airfoil part of QDCALC)
+// In strict mode this first panels the airfoil again in XFOIL's order of operations,
+// so callers give it their own copy (strict_airfoil in xfoil_dispatch.hpp).
 inline void ensure_airfoil_inviscid(AirfoilData& af) {
+#if XFOIL_STRICT
+    if (af.strict_ops && af.lgamu && af.lqaij && af.ladij) return;
+    if (af.paneled) {
+        const PanelParams pp = af.panel_params;
+        // NACA points nobody has edited since are generated again in XFOIL's order.
+        if (!(af.naca && buffer_mark(af) == af.naca_mark && generate_naca(af, af.naca, pp))) pangen(af, pp);
+    } else {
+        const int np = af.n;
+        scalc(af.x, af.y, af.s, np);
+        segspl(af.x, af.xp, af.s, np);
+        segspl(af.y, af.yp, af.s, np);
+        lefind(af.sle, af.x, af.xp, af.y, af.yp, af.s, np);
+        const float xle = seval(af.sle, af.x, af.xp, af.s, np);
+        const float yle = seval(af.sle, af.y, af.yp, af.s, np);
+        const float xte = 0.5f * (af.x[1] + af.x[np]);
+        const float yte = 0.5f * (af.y[1] + af.y[np]);
+        if (!af.ends_shared) { af.xle = xle; af.yle = yle; af.xte = xte; af.yte = yte; }
+        const float shared = af.chord;
+        af.chord = std::sqrt((xte - xle) * (xte - xle) + (yte - yle) * (yte - yle));
+        tecalc(af);
+        if (af.chord_shared) af.chord = shared;
+        ncalc(af.x, af.y, af.s, np, af.nx, af.ny);
+        apcalc(af);
+    }
+    af.strict_ops = true;
+#else
     if (af.lgamu && af.lqaij && af.ladij) return;
+#endif
     const int n = af.n;
     const int n1 = n + 1;
     const int ld = pad16(n1);
@@ -516,9 +559,14 @@ inline void ensure_airfoil_inviscid(AirfoilData& af) {
         rrow[1] = -sbis;
     }
 
+#if XFOIL_STRICT
+    ludcmp(af.aij_lu.data(), n1, ld, af.aij_piv.data());
+    baksub(af.aij_lu.data(), n1, ld, af.aij_piv.data(), rhs.data(), nrhs, ld_rhs);
+#else
     // Blocked AVX-512 LU + multi-RHS solve for GAMU AND DIJ_airfoil in one shot!
     lu_factor_blocked(af.aij_lu.data(), n1, ld, af.aij_piv.data());
     lu_solve_multi(af.aij_lu.data(), n1, ld, af.aij_piv.data(), rhs.data(), nrhs, ld_rhs);
+#endif
 
     for (int i = 1; i <= n1; ++i) {
         af.gamu[i][0] = rhs[(i - 1) * ld_rhs + 0];
@@ -543,7 +591,11 @@ inline void ensure_airfoil_inviscid(AirfoilData& af) {
 // Matches XYWAKE (NW = N/8 + 2), QWCALC, QDCALC from Windows XFOIL 6.99!
 inline void build_wake_cache(const AirfoilData& af, float alpha_rad, float waklen, WakeCache& wc) {
     const int n = af.n;
+#if XFOIL_STRICT
+    const int nw = std::min(n / 8 + 2, 36); // IWX in XFOIL.INC, reached from 280 panels up
+#else
     const int nw = std::min(n / 8 + 2, IWX); // exact Windows XFOIL 6.99
+#endif
     const int ntot = n + nw;
     const int ld_tot = pad16(ntot);
 
@@ -573,7 +625,11 @@ inline void build_wake_cache(const AirfoilData& af, float alpha_rad, float wakle
 
     // Wake stretched arc lengths
     float swake[IWX + 2];
+#if XFOIL_STRICT
+    float ds1 = 0.5f * (af.s[2] - af.s[1] + af.s[n] - af.s[n - 1]);
+#else
     float ds1 = 0.5f * ((af.s[2] - af.s[1]) + (af.s[n] - af.s[n - 1]));
+#endif
     setexp(swake, ds1, waklen * af.chord, nw);
 
     // First wake point
@@ -583,8 +639,10 @@ inline void build_wake_cache(const AirfoilData& af, float alpha_rad, float wakle
     float smod = std::sqrt(sx * sx + sy * sy);
     NX[i0] = sx / smod;
     NY[i0] = sy / smod;
-    X[i0] = af.xte - 0.0001f * NY[i0];
-    Y[i0] = af.yte + 0.0001f * NX[i0];
+    const float xte = XFOIL_STRICT ? 0.5f * (af.x[1] + af.x[n]) : af.xte;
+    const float yte = XFOIL_STRICT ? 0.5f * (af.y[1] + af.y[n]) : af.yte;
+    X[i0] = xte - 0.0001f * NY[i0];
+    Y[i0] = yte + 0.0001f * NX[i0];
     S[i0] = af.s[n];
 
     float psi_x, psi_y;
@@ -643,7 +701,11 @@ inline void build_wake_cache(const AirfoilData& af, float alpha_rad, float wakle
         std::memset(bij_w.data() + (n - 1) * ld_w, 0, nw * sizeof(float));
     }
 
+#if XFOIL_STRICT
+    baksub(af.aij_lu.data(), n + 1, af.ld_n, af.aij_piv.data(), bij_w.data(), nw, ld_w);
+#else
     lu_solve_multi(af.aij_lu.data(), n + 1, af.ld_n, af.aij_piv.data(), bij_w.data(), nw, ld_w);
+#endif
 
     for (int i = 0; i < n; ++i) {
         std::memcpy(wc.dij.data() + i * ld_tot + n, bij_w.data() + i * ld_w, nw * sizeof(float));
@@ -678,10 +740,24 @@ inline void build_wake_cache(const AirfoilData& af, float alpha_rad, float wakle
     }
 
     // DIJ(n..n+nw-1, 0..n+nw-1) += CIJ(0..nw-1, 0..n-1) * DIJ(0..n-1, 0..n+nw-1)
+#if XFOIL_STRICT // QDCALC sums first, then adds
+    std::vector<float> sum(ntot);
+    for (int iw = 0; iw < nw; ++iw) {
+        std::fill(sum.begin(), sum.end(), 0.0f);
+        const float* crow = cij.data() + iw * ld_cij;
+        for (int k = 0; k < n; ++k) {
+            const float* row = wc.dij.data() + k * ld_tot;
+            for (int j = 0; j < ntot; ++j) sum[j] = sum[j] + crow[k] * row[j];
+        }
+        float* out = wc.dij.data() + (n + iw) * ld_tot;
+        for (int j = 0; j < ntot; ++j) out[j] = out[j] + sum[j];
+    }
+#else
     gemm_add(nw, ntot, n,
              cij.data(), ld_cij,
              wc.dij.data(), ld_tot,
              wc.dij.data() + n * ld_tot, ld_tot);
+#endif
 
     // First wake point (row n) equals TE (row n-1)
     std::memcpy(wc.dij.data() + n * ld_tot, wc.dij.data() + (n - 1) * ld_tot, ntot * sizeof(float));
@@ -689,7 +765,7 @@ inline void build_wake_cache(const AirfoilData& af, float alpha_rad, float wakle
 
 // Flow/compressibility utilities matching XFOIL 6.99
 inline void mrcl(SolverState& st, float cls, float& m_cls, float& r_cls) {
-    float cla = std::max(cls, 1.0e-6f);
+    float cla = XFOIL_STRICT ? std::fmax(cls, 1.0e-6f) : std::max(cls, 1.0e-6f); // MIT turns an invalid CL into 1e-6
     if (st.matyp == 1) {
         st.minf = st.minf1;
         m_cls = 0.0f;
@@ -733,11 +809,18 @@ inline void comset(SolverState& st) {
         st.cpstar = -999.0f;
         st.qstar = 999.0f;
     } else {
+#if XFOIL_STRICT
+        const float msq = st.minf * st.minf;
+        const float rat = (1.0f + 0.5f * st.gamm1 * msq) / (1.0f + 0.5f * st.gamm1);
+        st.cpstar = 2.0f / (st.gamma * msq) * (std::pow(rat, st.gamma / st.gamm1) - 1.0f);
+        st.qstar = st.qinf / st.minf * std::sqrt(rat);
+#else
         st.cpstar = (2.0f / (st.gamma * st.minf * st.minf))
                   * (std::pow((1.0f + 0.5f * st.gamm1 * st.minf * st.minf) / (1.0f + 0.5f * st.gamm1),
                               st.gamma / st.gamm1) - 1.0f);
         st.qstar = (st.qinf / st.minf)
                  * std::sqrt((1.0f + 0.5f * st.gamm1 * st.minf * st.minf) / (1.0f + 0.5f * st.gamm1));
+#endif
     }
 }
 
@@ -752,6 +835,48 @@ inline void cpcalc(int n, const float* q, float qinf, float minf, float* cp) {
     }
 }
 
+#if XFOIL_STRICT // XFOIL's CLCALC, in its order of operations
+inline void clcalc(SolverState& st) {
+    const int n = st.n;
+    const auto sq = [](float v) { return v * v; };
+    const float sa = std::sin(st.alfa), ca = std::cos(st.alfa);
+    const float beta = std::sqrt(1.0f - sq(st.minf));
+    const float beta_msq = -0.5f / beta;
+    const float bfac = 0.5f * sq(st.minf) / (1.0f + beta);
+    const float bfac_msq = 0.5f / (1.0f + beta) - bfac / (1.0f + beta) * beta_msq;
+    const float *x = st.x, *y = st.y;
+    float cl = 0.0f, cm = 0.0f, cdp = 0.0f, cl_alf = 0.0f, cl_msq = 0.0f;
+    float cpg1 = 0.0f, cpg1_msq = 0.0f, cpg1_alf = 0.0f;
+    for (int i = 0; i <= n; ++i) { // i = 0 only sets the pressure at the first point
+        const int ip = (i == n) ? 1 : i + 1;
+        const float cginc = 1.0f - sq(st.gam[ip] / st.qinf);
+        const float cpg2 = cginc / (beta + bfac * cginc);
+        const float cpg2_msq = -cpg2 / (beta + bfac * cginc) * (beta_msq + bfac_msq * cginc);
+        const float cpi_gam = -2.0f * st.gam[ip] / sq(st.qinf);
+        const float cpc_cpi = (1.0f - bfac * cpg2) / (beta + bfac * cginc);
+        const float cpg2_alf = cpc_cpi * cpi_gam * st.gam_a[ip];
+        if (i > 0) {
+            const float dx = (x[ip] - x[i]) * ca + (y[ip] - y[i]) * sa;
+            const float dy = (y[ip] - y[i]) * ca - (x[ip] - x[i]) * sa;
+            const float dg = cpg2 - cpg1;
+            const float ax = (0.5f * (x[ip] + x[i]) - st.xcmref) * ca + (0.5f * (y[ip] + y[i]) - st.ycmref) * sa;
+            const float ay = (0.5f * (y[ip] + y[i]) - st.ycmref) * ca - (0.5f * (x[ip] + x[i]) - st.xcmref) * sa;
+            const float ag = 0.5f * (cpg2 + cpg1);
+            const float dx_alf = -(x[ip] - x[i]) * sa + (y[ip] - y[i]) * ca;
+            const float ag_alf = 0.5f * (cpg2_alf + cpg1_alf);
+            const float ag_msq = 0.5f * (cpg2_msq + cpg1_msq);
+            cl = cl + dx * ag;
+            cdp = cdp - dy * ag;
+            cm = cm - dx * (ag * ax + dg * dx / 12.0f) - dy * (ag * ay + dg * dy / 12.0f);
+            cl_alf = cl_alf + dx * ag_alf + ag * dx_alf;
+            cl_msq = cl_msq + dx * ag_msq;
+        }
+        cpg1 = cpg2; cpg1_alf = cpg2_alf; cpg1_msq = cpg2_msq;
+    }
+    st.cl = cl; st.cm = cm; st.cdp = cdp;
+    st.cl_alf = cl_alf; st.cl_msq = cl_msq;
+}
+#else
 inline void clcalc(SolverState& st) {
     int n = st.n;
     float sa = std::sin(st.alfa), ca = std::cos(st.alfa);
@@ -807,6 +932,7 @@ inline void clcalc(SolverState& st) {
     st.cl = cl; st.cm = cm; st.cdp = cdp;
     st.cl_alf = cl_alf; st.cl_msq = cl_msq;
 }
+#endif
 
 inline void cdcalc(SolverState& st) {
     float sa = std::sin(st.alfa), ca = std::cos(st.alfa);
@@ -814,7 +940,7 @@ inline void cdcalc(SolverState& st) {
         int nb2 = st.nbl[1];
         float thwake = st.thet[1][nb2];
         float urat = st.uedg[1][nb2] / st.qinf;
-        float uewake = st.uedg[1][nb2] * (1.0f - st.tklam) / (1.0f - st.tklam * urat * urat);
+        float uewake = st.uedg[1][nb2] * (1.0f - st.tklam) / (1.0f - (XFOIL_STRICT ? st.tklam * (urat * urat) : st.tklam * urat * urat));
         float shwake = st.dstr[1][nb2] / st.thet[1][nb2];
         st.cd = 2.0f * thwake * std::pow(uewake / st.qinf, 0.5f * (5.0f + shwake));
     } else {
@@ -881,9 +1007,11 @@ inline void stfind(SolverState& st) {
     st.sst_gp = (st.s[i] - st.sst) / dgam;
 }
 
-// Whether both sides, with the wake, fit the boundary layer arrays. XFOIL checks this in IBLPAN.
+// Whether both sides, with the wake, fit the boundary layer arrays. XFOIL stops the program
+// when they do not. Strict mode has XFOIL's limit, which counts 36 wake points.
 inline bool layers_fit(const SolverState& st) {
-    return std::max(st.ist, st.n - st.ist) + 1 + st.nw <= IVX;
+    const int most = std::max(st.ist, st.n - st.ist) + 1 + st.nw;
+    return most <= (XFOIL_STRICT ? IQX / 2 + 36 + 50 : IVX);
 }
 
 inline void iblpan(SolverState& st) {
@@ -926,12 +1054,12 @@ inline void xicalc(SolverState& st) {
     st.xssi[0][1] = 0.0f;
     for (int ibl = 2; ibl <= st.iblte[0]; ++ibl) {
         int i = st.ipan[0][ibl];
-        st.xssi[0][ibl] = std::max(st.sst - st.s[i], xeps);
+        st.xssi[0][ibl] = XFOIL_STRICT ? std::fmax(st.sst - st.s[i], xeps) : std::max(st.sst - st.s[i], xeps);
     }
     st.xssi[1][1] = 0.0f;
     for (int ibl = 2; ibl <= st.iblte[1]; ++ibl) {
         int i = st.ipan[1][ibl];
-        st.xssi[1][ibl] = std::max(st.s[i] - st.sst, xeps);
+        st.xssi[1][ibl] = XFOIL_STRICT ? std::fmax(st.s[i] - st.sst, xeps) : std::max(st.s[i] - st.sst, xeps);
     }
     int ibl1 = st.iblte[0] + 1;
     st.xssi[0][ibl1] = st.xssi[0][ibl1 - 1];
@@ -950,8 +1078,13 @@ inline void xicalc(SolverState& st) {
     float crosp = (st.xp[1] * st.yp[st.n] - st.yp[1] * st.xp[st.n])
                 / std::sqrt((st.xp[1] * st.xp[1] + st.yp[1] * st.yp[1])
                           * (st.xp[st.n] * st.xp[st.n] + st.yp[st.n] * st.yp[st.n]));
+#if XFOIL_STRICT
+    float dwdxte = crosp / std::sqrt(1.0f - crosp * crosp);
+    dwdxte = std::fmin(std::fmax(dwdxte, -3.0f / telrat), 3.0f / telrat);
+#else
     float dwdxte = crosp / std::sqrt(std::max(1.0e-12f, 1.0f - crosp * crosp));
     dwdxte = std::max(-3.0f / telrat, std::min(3.0f / telrat, dwdxte));
+#endif
     float aa =  3.0f + telrat * dwdxte;
     float bb = -2.0f - telrat * dwdxte;
 
@@ -961,7 +1094,7 @@ inline void xicalc(SolverState& st) {
         for (int iw = 1; iw <= st.nw; ++iw) {
             int ibl = st.iblte[1] + iw;
             float zn = 1.0f - (st.xssi[1][ibl] - st.xssi[1][st.iblte[1]]) / (telrat * st.ante);
-            st.wgap[iw] = (zn >= 0.0f) ? (st.ante * (aa + bb * zn) * zn * zn) : 0.0f;
+            st.wgap[iw] = (zn >= 0.0f) ? (XFOIL_STRICT ? st.ante * (aa + bb * zn) * (zn * zn) : st.ante * (aa + bb * zn) * zn * zn) : 0.0f;
         }
     }
 }
@@ -1087,7 +1220,8 @@ inline bool stmove(SolverState& st) {
             }
         }
 
-        const float ueps = 1.0e-7f;
+        // XFOIL 6.99 for Windows uses UEPS here without setting it. It is 0 in the reference build.
+        const float ueps = XFOIL_STRICT ? 0.0f : 1.0e-7f;
         for (int is = 0; is < 2; ++is) {
             for (int ibl = 2; ibl <= st.nbl[is]; ++ibl) {
                 int i = st.ipan[is][ibl];

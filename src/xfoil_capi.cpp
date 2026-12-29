@@ -1,8 +1,6 @@
 #include "xfoil_inverse.hpp"
 #include "xfoil_cuda.hpp"
-#ifdef XFOIL_USE_DISPATCH
 #include "xfoil_dispatch.hpp"
-#endif
 
 #include <cstdint>
 #include <cstring>
@@ -75,7 +73,8 @@ struct XtPolarConfig {
     float acrit0, acrit1;
     float xstrip0, xstrip1;
     float waklen, vaccel;
-    int32_t itmax, idamp, lvisc;
+    int32_t itmax, idamp;
+    int32_t lvisc; // bit 0: viscous. bit 1: strict mode. Same layout as version 1.0.0.
 };
 
 struct XtPolarPoint {
@@ -126,7 +125,8 @@ static PolarConfig to_cfg(const XtPolarConfig* c) {
     cfg.vaccel = c->vaccel >= 0 ? c->vaccel : 0.01f;
     cfg.itmax  = c->itmax > 0 ? c->itmax : 100;
     cfg.idamp  = c->idamp;
-    cfg.lvisc  = (c->lvisc != 0);
+    cfg.lvisc  = (c->lvisc & 1) != 0;
+    cfg.strict = (c->lvisc & 2) != 0;
     return cfg;
 }
 
@@ -139,6 +139,9 @@ static XtPolarPoint to_xt_pt(const PolarPoint& p) {
     o.converged = p.converged ? 1 : 0;
     return o;
 }
+
+// 1 when this library has the strict mode. Older libraries lack this function.
+XT_API int32_t xt_has_strict() { return 1; }
 
 XT_API const char* xt_version() {
     return "1.0.0";
@@ -262,47 +265,56 @@ XT_API void xt_airfoil_geom_summary(const void* h, int32_t use_buffer, XtGeomSum
 
 XT_API void xt_gdes_flap(void* h, float xh, float yh, float deg_down, int32_t repanel, const XtPanelParams* pp) {
     if (!h) return;
-    gdes_flap(*static_cast<AirfoilData*>(h), xh, yh, deg_down, repanel != 0, to_pp(pp));
+    xfoil::dispatch::edit_both(*static_cast<AirfoilData*>(h), [&](AirfoilData& a) { gdes_flap(a, xh, yh, deg_down, repanel != 0, to_pp(pp)); },
+              [&](const xfoil::dispatch::GeomOps& g, AirfoilData& a) { g.flap(a, xh, yh, deg_down); });
 }
 
 XT_API void xt_gdes_tgap(void* h, float doc, float blend, int32_t repanel, const XtPanelParams* pp) {
     if (!h) return;
-    gdes_tgap(*static_cast<AirfoilData*>(h), doc, blend, repanel != 0, to_pp(pp));
+    xfoil::dispatch::edit_both(*static_cast<AirfoilData*>(h), [&](AirfoilData& a) { gdes_tgap(a, doc, blend, repanel != 0, to_pp(pp)); },
+              [&](const xfoil::dispatch::GeomOps& g, AirfoilData& a) { g.tgap(a, doc, blend); });
 }
 
 XT_API void xt_gdes_lerad(void* h, float rfac, float doc, int32_t repanel, const XtPanelParams* pp) {
     if (!h) return;
-    gdes_lerad(*static_cast<AirfoilData*>(h), rfac, doc, repanel != 0, to_pp(pp));
+    xfoil::dispatch::edit_both(*static_cast<AirfoilData*>(h), [&](AirfoilData& a) { gdes_lerad(a, rfac, doc, repanel != 0, to_pp(pp)); },
+              [&](const xfoil::dispatch::GeomOps& g, AirfoilData& a) { g.lerad(a, rfac, doc); });
 }
 
 XT_API void xt_gdes_tset(void* h, float thick, float cambr, int32_t repanel, const XtPanelParams* pp) {
     if (!h) return;
-    gdes_tset(*static_cast<AirfoilData*>(h), thick, cambr, repanel != 0, to_pp(pp));
+    xfoil::dispatch::edit_both(*static_cast<AirfoilData*>(h), [&](AirfoilData& a) { gdes_tset(a, thick, cambr, repanel != 0, to_pp(pp)); },
+              [&](const xfoil::dispatch::GeomOps& g, AirfoilData& a) { float tf, cf; g.tset_factors(a, thick >= 0.0f ? thick : 999.0f, cambr >= 0.0f ? cambr : 999.0f, tf, cf); g.tfac(a, tf, cf); });
 }
 
 XT_API void xt_gdes_camb_thick(void* h, float tfac, float cfac, int32_t repanel, const XtPanelParams* pp) {
     if (!h) return;
-    gdes_camb_thick(*static_cast<AirfoilData*>(h), tfac, cfac, repanel != 0, to_pp(pp));
+    xfoil::dispatch::edit_both(*static_cast<AirfoilData*>(h), [&](AirfoilData& a) { gdes_camb_thick(a, tfac, cfac, repanel != 0, to_pp(pp)); },
+              [&](const xfoil::dispatch::GeomOps& g, AirfoilData& a) { g.tfac(a, tfac, cfac); });
 }
 
 XT_API void xt_gdes_scale(void* h, float xfac, float yfac, int32_t repanel, const XtPanelParams* pp) {
     if (!h) return;
-    gdes_scale(*static_cast<AirfoilData*>(h), xfac, yfac, repanel != 0, to_pp(pp));
+    xfoil::dispatch::edit_both(*static_cast<AirfoilData*>(h), [&](AirfoilData& a) { gdes_scale(a, xfac, yfac, repanel != 0, to_pp(pp)); },
+              [&](const xfoil::dispatch::GeomOps& g, AirfoilData& a) { g.scal(a, xfac, yfac); });
 }
 
 XT_API void xt_gdes_norm(void* h, int32_t repanel, const XtPanelParams* pp) {
     if (!h) return;
-    gdes_norm(*static_cast<AirfoilData*>(h), repanel != 0, to_pp(pp));
+    xfoil::dispatch::edit_both(*static_cast<AirfoilData*>(h), [&](AirfoilData& a) { gdes_norm(a, repanel != 0, to_pp(pp)); },
+              [&](const xfoil::dispatch::GeomOps& g, AirfoilData& a) { g.unit(a); });
 }
 
 XT_API void xt_gdes_rotate(void* h, float deg_cw, int32_t repanel, const XtPanelParams* pp) {
     if (!h) return;
-    gdes_rotate(*static_cast<AirfoilData*>(h), deg_cw, repanel != 0, to_pp(pp));
+    xfoil::dispatch::edit_both(*static_cast<AirfoilData*>(h), [&](AirfoilData& a) { gdes_rotate(a, deg_cw, repanel != 0, to_pp(pp)); },
+              [&](const xfoil::dispatch::GeomOps& g, AirfoilData& a) { g.adeg(a, deg_cw); });
 }
 
 XT_API float xt_gdes_dero(void* h, int32_t repanel, const XtPanelParams* pp) {
     if (!h) return 0.0f;
-    return gdes_dero(*static_cast<AirfoilData*>(h), repanel != 0, to_pp(pp));
+    return xfoil::dispatch::edit_both(*static_cast<AirfoilData*>(h), [&](AirfoilData& a) { return gdes_dero(a, repanel != 0, to_pp(pp)); },
+              [&](const xfoil::dispatch::GeomOps& g, AirfoilData& a) { g.dero(a); });
 }
 
 XT_API void xt_qdes_mixed(void* h, float alpha_deg, float minf,
@@ -346,32 +358,47 @@ XT_API int32_t xt_solve_polar(void* h, const XtPolarConfig* c_cfg,
     if (!h || !values || n_pts <= 0 || !out_pts) return 0;
     auto* af = static_cast<AirfoilData*>(h);
     PolarConfig cfg = to_cfg(c_cfg);
+    std::unique_ptr<AirfoilData> own;
+    if (cfg.strict) {
+        own = std::make_unique<AirfoilData>(xfoil::dispatch::strict_airfoil(*af));
+        af = own.get();
+    }
 #ifdef XFOIL_USE_DISPATCH
-    const auto& ops = xfoil::dispatch::get_ops();
+    const auto& ops = xfoil::dispatch::get_ops(cfg.strict);
     ops.ensure_airfoil_inviscid(*af);
 #else
-    ensure_airfoil_inviscid(*af);
+    if (!cfg.strict) ensure_airfoil_inviscid(*af);
 #endif
     auto st = std::make_unique<SolverState>();
     init_solver_state(*st, *af, cfg);
 
 #if defined(__SSE__) && defined(__SSE3__)
-    _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
-    _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
+    _MM_SET_FLUSH_ZERO_MODE(cfg.strict ? _MM_FLUSH_ZERO_OFF : _MM_FLUSH_ZERO_ON);
+    _MM_SET_DENORMALS_ZERO_MODE(cfg.strict ? _MM_DENORMALS_ZERO_OFF : _MM_DENORMALS_ZERO_ON);
 #endif
 
     int32_t n_conv = 0;
+    StrictSweep sweep(cfg, n_pts > 1);
+    const int itmax = sweep.itmax(cfg.itmax);
     for (int i = 0; i < n_pts; ++i) {
+        if (sweep.stopped()) {
+            // For a CL sweep the angle was never found, so report 0 as unknown.
+            out_pts[i] = to_xt_pt(StrictSweep::not_run(is_cl_sweep ? 0.0f : values[i]));
+            continue;
+        }
 #ifdef XFOIL_USE_DISPATCH
         PolarPoint pt = is_cl_sweep
-            ? ops.solve_cl(*st, *af, values[i], cfg.itmax)
-            : ops.solve_alpha(*st, *af, values[i], cfg.itmax, nullptr);
+            ? ops.solve_cl(*st, *af, values[i], itmax)
+            : ops.solve_alpha(*st, *af, values[i], itmax, nullptr);
 #else
         PolarPoint pt = is_cl_sweep
-            ? solve_cl(*st, *af, values[i], cfg.itmax)
-            : solve_alpha(*st, *af, values[i], cfg.itmax);
+            ? (cfg.strict ? xfoil::dispatch::get_ops_base_strict()->solve_cl(*st, *af, values[i], itmax)
+                          : solve_cl(*st, *af, values[i], itmax))
+            : (cfg.strict ? xfoil::dispatch::get_ops_base_strict()->solve_alpha(*st, *af, values[i], itmax, nullptr)
+                          : solve_alpha(*st, *af, values[i], itmax));
 #endif
         if (pt.converged) ++n_conv;
+        sweep.add(pt);
         out_pts[i] = to_xt_pt(pt);
     }
     if (dump_path && dump_path[0]) write_dump_file(*st, *af, dump_path);
@@ -412,6 +439,11 @@ XT_API int32_t xt_solve_batch(void** af_handles, int32_t n_af,
         jobs[j].alphas_deg.assign(all_alphas + off, all_alphas + off + len);
     }
 
+    // Strict mode has no GPU solver yet. Refuse rather than return other results.
+    if (backend != 0) {
+        for (const auto& job : jobs) if (job.cfg.strict) return -1;
+    }
+
     std::string root = detect_dll_project_root();
     if (max_wave_slots < 0) max_wave_slots = 0;
     cuda::GpuBenchStats st{};
@@ -420,11 +452,7 @@ XT_API int32_t xt_solve_batch(void** af_handles, int32_t n_af,
     using clk = std::chrono::high_resolution_clock;
     auto t0 = clk::now();
     if (backend == 0) {
-#ifdef XFOIL_USE_DISPATCH
-        res = xfoil::dispatch::get_ops().solve_batch_cpu(airfoils, jobs, num_threads, true);
-#else
-        res = solve_batch_cpu(airfoils, jobs, num_threads, true);
-#endif
+        res = cuda::cuda_solve_batch_cpu(airfoils, jobs, num_threads, true);
         st.total_ms = std::chrono::duration<double, std::milli>(clk::now() - t0).count();
         st.cpu_exec_ms = st.total_ms;
     } else if (backend == 1) {

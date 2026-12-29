@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <string>
 #include <thread>
+#include <utility>
 #ifdef _OPENMP
 #include <omp.h>
 #endif
@@ -56,9 +57,11 @@ const KernelOps* select_ops_once() {
 
 } // namespace
 
-const KernelOps& get_ops() {
+const KernelOps& get_ops(bool strict) {
     static const KernelOps* ops = select_ops_once();
-    return *ops;
+    // Strict mode has one copy for every processor, so its results do not depend on the
+    // CPU. It is the base copy: no fused operations, and sums taken in MIT's order.
+    return strict ? *get_ops_base_strict() : *ops;
 }
 
 const char* active_isa_name() {

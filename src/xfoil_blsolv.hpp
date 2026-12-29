@@ -306,7 +306,11 @@ inline void blsolv_avx512(int nsys, int ld, int ivte1, int ivz,
         }
 
         // ===== 7b. TRAILING MATRIX UPDATE (Branchless ZMM Phase A + 8x32 AVX-512 SGEMM Phase B!) =====
+#if XFOIL_STRICT
+        if (kv_max >= nsys) continue; // with 16k+1 stations, the last one still has to be eliminated
+#else
         if (kv_max >= nsys) break;
+#endif
 
         // Pack all active trailing rows (where at least 1 of 16 VACCEL multipliers is non-zero)
         float* act_q[3 * IZX + 8];
@@ -466,6 +470,16 @@ inline void blsolv_avx512(int nsys, int ld, int ivte1, int ivz,
 #endif
     }
 
+#if XFOIL_STRICT // XFOIL's BLSOLV: one term at a time
+    for (int iv = nsys; iv >= 2; --iv) {
+        for (int l = 0; l < 2; ++l) {
+            const float t = vdel[iv][2][l];
+            for (int kv = iv - 1; kv >= 1; --kv) {
+                for (int k = 0; k < 3; ++k) vdel[kv][k][l] = vdel[kv][k][l] - vm[((kv - 1) * 3 + k) * ld + iv - 1] * t;
+            }
+        }
+    }
+#else
     // 8. Blocked 16-wide unit-stride AVX-512 Back-substitution (eliminates 768-byte column striding!)
     for (int iv_hi = nsys; iv_hi >= 2; iv_hi -= 16) {
         int iv_lo = std::max(2, iv_hi - 15);
@@ -523,6 +537,7 @@ inline void blsolv_avx512(int nsys, int ld, int ivte1, int ivz,
         }
 #endif
     }
+#endif
 }
 
 // Build / reuse 64-byte-aligned BL-system-ordered U_M matrix:
@@ -818,12 +833,18 @@ inline bool setbl_and_solve_blsolv(SolverState& st, bool skip_hk_extrap = false,
     float inv_q2 = 1.0f / (b.qinfbl * b.qinfbl);
     b.hstinv    = b.gm1bl * msq * inv_q2 / tr;
     b.hstinv_ms = b.gm1bl * inv_q2 / tr - 0.5f * b.gm1bl * b.hstinv / tr;
+#if XFOIL_STRICT // the same formulas in XFOIL's order
+    const float mq = st.minf / b.qinfbl, rq = 1.0f / b.qinfbl;
+    b.hstinv    = b.gm1bl * (mq * mq) / tr;
+    b.hstinv_ms = b.gm1bl * (rq * rq) / tr - 0.5f * b.gm1bl * b.hstinv / tr;
+#endif
 
     b.hvrat = 0.35f;
     float herat = 1.0f - 0.5f * b.qinfbl * b.qinfbl * b.hstinv;
     float herat_ms = -0.5f * b.qinfbl * b.qinfbl * b.hstinv_ms;
     float suth = std::sqrt(herat * herat * herat) * (1.0f + b.hvrat) / (herat + b.hvrat);
-    b.reybl    = st.reinf * suth;
+    b.reybl    = XFOIL_STRICT ? st.reinf * std::sqrt(herat * herat * herat) * (1.0f + b.hvrat) / (herat + b.hvrat)
+                              : st.reinf * suth;
     b.reybl_re = suth;
     b.reybl_ms = b.reybl * (1.5f / herat - 1.0f / (herat + b.hvrat)) * herat_ms;
     b.idampv   = st.idamp;
@@ -920,6 +941,7 @@ inline bool setbl_and_solve_blsolv(SolverState& st, bool skip_hk_extrap = false,
         std::memset(Rte1, 0, ld_s * sizeof(float));
     }
 
+    float ami_keep = 0.0f, cti_keep = 0.0f; // XFOIL keeps both from the last station that set them
     for (int is = 0; is < 2; ++is) {
         float u1_a = 0.0f, d1_a = 0.0f;
         float due1 = 0.0f, dds1 = 0.0f;
@@ -970,8 +992,8 @@ inline bool setbl_and_solve_blsolv(SolverState& st, bool skip_hk_extrap = false,
             b.turb = (ibl > st.itran[is]);
 
             float xsi = st.xssi[is][ibl];
-            float ami = (ibl <  st.itran[is]) ? st.ctau[is][ibl] : 0.0f;
-            float cti = (ibl >= st.itran[is]) ? st.ctau[is][ibl] : 0.0f;
+            float ami = (ibl <  st.itran[is]) ? st.ctau[is][ibl] : (XFOIL_STRICT ? ami_keep : 0.0f);
+            float cti = (ibl >= st.itran[is]) ? st.ctau[is][ibl] : (XFOIL_STRICT ? cti_keep : 0.0f);
             float uei = st.uedg[is][ibl];
             float thi = st.thet[is][ibl];
             float mdi = st.mass[is][ibl];
@@ -999,6 +1021,8 @@ inline bool setbl_and_solve_blsolv(SolverState& st, bool skip_hk_extrap = false,
                 trchek2(b);
                 ami = b.s2.ampl;
             }
+            ami_keep = ami;
+            cti_keep = cti;
 
             float cte_cte1 = 0, cte_cte2 = 0, cte_tte1 = 0, cte_tte2 = 0;
             bool is_wake0 = (ibl == st.iblte[is] + 1);
@@ -1091,6 +1115,21 @@ inline bool setbl_and_solve_blsolv(SolverState& st, bool skip_hk_extrap = false,
                 float* __restrict dst1 = use_schur ? sm1 : (vm + (r * 3 + 1) * ld_s);
                 float* __restrict dst2 = use_schur ? sm2 : (vm + (r * 3 + 2) * ld_s);
 
+#if XFOIL_STRICT // XFOIL's SETBL, term by term
+                float* const dst[3] = {dst0, dst1, dst2};
+                for (int jv = 0; jv < nsys; ++jv) {
+                    const float u1m = (b.simi || is_wake0) ? 0.0f : u1_prev[jv];
+                    float d1m = b.simi ? 0.0f : is_wake0 ? st.te_d1_m[jv] : d1_u1 * u1m;
+                    if (!b.simi && !is_wake0 && jv == r_prev) d1m = d1m + d1_m1;
+                    float d2m = d2_u2 * u2_m[jv];
+                    if (jv == r) d2m = d2m + d2_m2;
+                    for (int k = 0; k < 3; ++k) {
+                        dst[k][jv] = b.vs1[k + 1][3] * d1m + b.vs1[k + 1][4] * u1m
+                                   + b.vs2[k + 1][3] * d2m + b.vs2[k + 1][4] * u2_m[jv]
+                                   + vsxt[k] * (xi_ule1 * ule1_m[jv] + xi_ule2 * ule2_m[jv]);
+                    }
+                }
+#else
                 if (b.simi) {
                     int jv = 0;
 #ifdef __AVX512F__
@@ -1163,6 +1202,7 @@ inline bool setbl_and_solve_blsolv(SolverState& st, bool skip_hk_extrap = false,
                 dst0[r] += b.vs2[1][3] * d2_m2;
                 dst1[r] += b.vs2[2][3] * d2_m2;
                 dst2[r] += b.vs2[3][3] * d2_m2;
+#endif
 
                 if (use_schur) {
                     sc.r_prev[r]  = r_prev;
@@ -1554,10 +1594,15 @@ inline void update_bl(SolverState& st) {
     const float dalmin = -0.5f * DTOR_F;
     const float dclmax =  0.5f;
     float dclmin = -0.5f;
-    if (st.matyp != 1) dclmin = std::max(-0.5f, -0.9f * st.cl);
+    if (st.matyp != 1) dclmin = mit_max(XFOIL_STRICT, -0.5f, -0.9f * st.cl);
 
+#if XFOIL_STRICT
+    const float mq = st.minf / st.qinf;
+    float hstinv = st.gamm1 * (mq * mq) / (1.0f + 0.5f * st.gamm1 * (st.minf * st.minf));
+#else
     float hstinv = st.gamm1 * (st.minf / st.qinf) * (st.minf / st.qinf)
                  / (1.0f + 0.5f * st.gamm1 * st.minf * st.minf);
+#endif
 
     const int nsys = st.nsys;
     if (nsys <= 0 || nsys > IZX) return;
@@ -1702,7 +1747,8 @@ inline void update_bl(SolverState& st) {
             float dn3 = ddstr / st.dstr[is][ibl];
             float dn4 = std::fabs(duedg) / 0.25f;
 
-            st.rmsbl += dn1 * dn1 + dn2 * dn2 + dn3 * dn3 + dn4 * dn4;
+            if (XFOIL_STRICT) st.rmsbl = st.rmsbl + dn1 * dn1 + dn2 * dn2 + dn3 * dn3 + dn4 * dn4;
+            else              st.rmsbl += dn1 * dn1 + dn2 * dn2 + dn3 * dn3 + dn4 * dn4;
 
             if (std::fabs(dn1) > std::fabs(st.rmxbl)) {
                 st.rmxbl = dn1; st.vmxbl = (ibl < st.itran[is]) ? 'n' : 'C'; st.imxbl = ibl; st.ismxbl = is + 1;
@@ -1755,7 +1801,7 @@ inline void update_bl(SolverState& st) {
             st.uedg[is][ibl] += rlx * duedg;
 
             float dswaki = (ibl > st.iblte[is]) ? st.wgap[ibl - st.iblte[is]] : 0.0f;
-            if (ibl >= st.itran[is]) st.ctau[is][ibl] = std::min(st.ctau[is][ibl], 0.25f);
+            if (ibl >= st.itran[is]) st.ctau[is][ibl] = XFOIL_STRICT ? std::fmin(st.ctau[is][ibl], 0.25f) : std::min(st.ctau[is][ibl], 0.25f);
 
             float hklim = (ibl <= st.iblte[is]) ? 1.02f : 1.00005f;
             float u2 = st.uedg[is][ibl] * st.uedg[is][ibl];
