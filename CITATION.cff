@@ -19,3 +19,16 @@ keywords:
   - aerodynamics
   - XFOIL
   - CUDA
+preferred-citation:
+  type: article
+  title: "XFOIL-TURBO: Exact Coupled Viscous-Inviscid Airfoil Analysis at 1,000x Throughput via Schur-Complement Reduction, Shamanskii Reuse, AVX-512, and CUDA"
+  authors:
+    - family-names: Tian
+      given-names: Feng
+      email: "travistian@yuntutech.net"
+      orcid: "https://orcid.org/0009-0007-9132-7402"
+      affiliation: "Yuntu Aviation Technology (Shanghai) Co., Ltd."
+  year: 2026
+  month: 12
+  doi: "10.5281/zenodo.25735429"
+  url: "https://doi.org/10.5281/zenodo.25735429"

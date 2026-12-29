@@ -3,6 +3,7 @@
 **Exact MIT XFOIL 6.99 physics at 1,000× throughput — 344,064 viscous airfoil solves in 12.7 seconds on a single workstation.**
 
 [![Release](https://img.shields.io/github/v/release/yuntu-aviation/xfoil-turbo)](https://github.com/yuntu-aviation/xfoil-turbo/releases/tag/v1.0.0)
+[![Preprint DOI](https://img.shields.io/badge/Preprint%20DOI-10.5281%2Fzenodo.25735429-blue.svg)](https://doi.org/10.5281/zenodo.25735429)
 [![CI](https://github.com/yuntu-aviation/xfoil-turbo/actions/workflows/ci.yml/badge.svg)](https://github.com/yuntu-aviation/xfoil-turbo/actions/workflows/ci.yml)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/yuntu-aviation/xfoil-turbo/blob/v1.0.0/notebooks/xfoil_turbo_colab_demo.ipynb)
 [![Software License: GPL v3+](https://img.shields.io/badge/Software%20License-GPLv3%2B-blue.svg)](LICENSE)
@@ -15,6 +16,7 @@
 - **Drop-in Python API, C ABI & Native CLI:** zero runtime dependencies beyond NumPy, automatic x86-64 ISA dispatch (SSE2 / AVX2 / AVX-512), and zero compile-time CUDA Toolkit dependency (dynamic CUDA Driver / NVRTC loading with automatic CPU fallback).
 
 [Open Colab Demo](https://colab.research.google.com/github/yuntu-aviation/xfoil-turbo/blob/v1.0.0/notebooks/xfoil_turbo_colab_demo.ipynb) ·
+[Preprint PDF (Zenodo DOI)](https://doi.org/10.5281/zenodo.25735429) ·
 [Full Benchmark Report](BENCHMARK_REPORT.md) ·
 [Preprint Source](arxiv/main.tex) ·
 [Reproduce Checks](CONTRIBUTING.md) ·
@@ -224,3 +226,15 @@ Feng Tian ([ORCID: 0009-0007-9132-7402](https://orcid.org/0009-0007-9132-7402)) 
 See [CITATION.cff](CITATION.cff) for software citation metadata, and
 [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) for
 contributions and responsible reporting.
+
+```bibtex
+@misc{tian2026xfoilturbo,
+  author       = {Tian, Feng},
+  title        = {{XFOIL-TURBO}: Exact Coupled Viscous-Inviscid Airfoil Analysis at 1,000$\times$ Throughput via Schur-Complement Reduction, Shamanskii Reuse, {AVX-512}, and {CUDA}},
+  year         = {2026},
+  month        = dec,
+  publisher    = {Zenodo},
+  doi          = {10.5281/zenodo.25735429},
+  url          = {https://doi.org/10.5281/zenodo.25735429}
+}
+```
