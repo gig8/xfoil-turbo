@@ -44,14 +44,24 @@ def many_points():
 
 
 def panel_count():
-    try:
-        xt.Airfoil.naca(2412, xt.PanelParams(npan=600))
-    except ValueError:
-        return
-    raise AssertionError("600 panel nodes were accepted")
+    for npan in (5, 600):
+        try:
+            xt.Airfoil.naca(2412, xt.PanelParams(npan=npan))
+        except ValueError:
+            continue
+        raise AssertionError(f"{npan} panel nodes were accepted")
 
 
-CASES = {f.__name__: f for f in (flap, one_side, many_points, panel_count)}
+def corners():
+    x, y = outline(245, 245)
+    for doubled in (5, 40, 482):
+        i = np.arange(5, 5 + doubled)
+        airfoil = xt.Airfoil.from_xy(np.insert(x, i, x[i]), np.insert(y, i, y[i]), panel=xt.PanelParams(npan=498))
+        assert len(airfoil.xy()[0]) == 500
+    assert solves(xt.Airfoil.naca(2412))
+
+
+CASES = {f.__name__: f for f in (flap, one_side, many_points, panel_count, corners)}
 
 
 def check(name):
@@ -63,7 +73,8 @@ def check(name):
 def test_flap_with_too_many_points(): check("flap")
 def test_too_many_points_on_one_side(): check("one_side")
 def test_airfoil_with_more_points_than_panels(): check("many_points")
-def test_too_many_panels(): check("panel_count")
+def test_panel_count_out_of_range(): check("panel_count")
+def test_corners_that_exceed_the_panel_nodes(): check("corners")
 
 
 if __name__ == "__main__":
