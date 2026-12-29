@@ -17,8 +17,8 @@ SIGNATURE = {
     "BLPRV": "inline void blprv(BLContext& b, float xsi, float ami, float cti, float thi, float dsi, float dswaki, float uei)",
     "TESYS": "inline void tesys(BLContext& b, float cte, float tte, float dte)",
 }
-FUNC = {"MIN": "std::fmin", "MAX": "std::fmax", "SQRT": "std::sqrt", "EXP": "std::exp", "ABS": "std::fabs",
-        "LOG": "std::log", "TANH": "std::tanh"}
+FUNC = {"MIN": "std::fmin", "MAX": "std::fmax", "SQRT": "std::sqrt", "EXP": "fm::exp", "ABS": "std::fabs",
+        "LOG": "fm::log", "TANH": "fm::tanh"}
 OPS = {".LE.": "<=", ".LT.": "<", ".GE.": ">=", ".GT.": ">", ".EQ.": "==", ".NE.": "!=", ".AND.": "&&", ".OR.": "||", ".NOT.": "!"}
 TOKEN = re.compile(r"\s*(\.(?:LE|LT|GE|GT|EQ|NE|AND|OR|NOT)\.|(?:\d+\.\d*|\.\d+|\d+)(?:E[+-]?\d+)?|[A-Z]\w*|\*\*|[-+*/(),=])")
 
@@ -104,7 +104,7 @@ class Writer:
         bare = base[1:-1] if base[0] == "(" else base
         if e == "2" or e == "3":
             return ("sq(" if e == "2" else "cube(") + bare + ")"
-        return f"std::pow({bare}, {e[1:-1] if e[0] == '(' else e})"
+        return f"fm::pow({bare}, {e[1:-1] if e[0] == '(' else e})"
 
     def atom(self):
         tok = self.t[self.i]
@@ -232,7 +232,9 @@ class Writer:
             out.pop()
         head = [sig + " {"]
         text = "\n".join(out)
-        for use, line in ((r"\bs1\b", "    auto& s1 = b.s1;"), (r"\bs2\b", "    auto& s2 = b.s2;"),
+        # Routines that call no other with b may hold the stations in registers on the GPU (see XFOIL_STATION).
+        own = "XFOIL_STATION({0}, b.{0});" if name in ("BLKIN", "BLVAR", "BLMID", "BLDIF") else "auto& {0} = b.{0};"
+        for use, line in ((r"\bs1\b", "    " + own.format("s1")), (r"\bs2\b", "    " + own.format("s2")),
                           (r"\bp\.", "    const auto& p = b.par;"), (r"\bc1sav\b", "    BLStation c1sav;"),
                           (r"\bc2sav\b", "    BLStation c2sav;")):
             if re.search(use, text):

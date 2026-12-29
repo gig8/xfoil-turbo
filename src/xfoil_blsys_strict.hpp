@@ -35,7 +35,7 @@ inline void axset(float hk1, float t1, float rt1, float a1, float hk2, float t2,
         exn_a1 = 0.0f;
         exn_a2 = 0.0f;
     } else {
-        exn = std::exp(-arg);
+        exn = fm::exp(-arg);
         exn_a1 = 20.0f * 0.5f * exn;
         exn_a2 = 20.0f * 0.5f * exn;
     }
@@ -69,15 +69,15 @@ inline void blprv(BLContext& b, float xsi, float ami, float cti, float thi, floa
 }
 
 inline void blkin(BLContext& b) {
-    auto& s2 = b.s2;
+    XFOIL_STATION(s2, b.s2);
     float he_ms = 0, he_u2 = 0, herat = 0, hk2_h2 = 0, hk2_m2 = 0, tr2 = 0, v2_he = 0;
     s2.m = s2.u * s2.u * b.hstinv / (b.gm1bl * (1.0f - 0.5f * s2.u * s2.u * b.hstinv));
     tr2 = 1.0f + 0.5f * b.gm1bl * s2.m;
     s2.m_u = 2.0f * s2.m * tr2 / s2.u;
     s2.m_ms = s2.u * s2.u * tr2 / (b.gm1bl * (1.0f - 0.5f * s2.u * s2.u * b.hstinv)) * b.hstinv_ms;
-    s2.r = b.rstbl * std::pow(tr2, -1.0f / b.gm1bl);
+    s2.r = b.rstbl * fm::pow(tr2, -1.0f / b.gm1bl);
     s2.r_u = -s2.r / tr2 * 0.5f * s2.m_u;
-    s2.r_ms = -s2.r / tr2 * 0.5f * s2.m_ms + b.rstbl_ms * std::pow(tr2, -1.0f / b.gm1bl);
+    s2.r_ms = -s2.r / tr2 * 0.5f * s2.m_ms + b.rstbl_ms * fm::pow(tr2, -1.0f / b.gm1bl);
     s2.h = s2.d / s2.t;
     s2.h_d = 1.0f / s2.t;
     s2.h_t = -s2.h / s2.t;
@@ -102,7 +102,7 @@ inline void blkin(BLContext& b) {
 }
 
 inline void blvar(BLContext& b, int ityp) {
-    auto& s2 = b.s2;
+    XFOIL_STATION(s2, b.s2);
     const auto& p = b.par;
     float cf2_hk2 = 0, cf2_m2 = 0, cf2_rt2 = 0, cf2l = 0, cf2l_hk2 = 0, cf2l_m2 = 0, cf2l_rt2 = 0, cf2t = 0;
     float cf2t_d2 = 0, cf2t_hk2 = 0, cf2t_m2 = 0, cf2t_ms = 0, cf2t_re = 0, cf2t_rt2 = 0, cf2t_t2 = 0;
@@ -234,13 +234,13 @@ inline void blvar(BLContext& b, int ityp) {
         s2.di_d = di2_hs2 * s2.hs_d + di2_us2 * s2.us_d + di2_cf2t * cf2t_d2;
         s2.di_ms = di2_hs2 * s2.hs_ms + di2_us2 * s2.us_ms + di2_cf2t * cf2t_ms;
         s2.di_re = di2_hs2 * s2.hs_re + di2_us2 * s2.us_re + di2_cf2t * cf2t_re;
-        grt = std::log(s2.rt);
+        grt = fm::log(s2.rt);
         hmin = 1.0f + 2.1f / grt;
         hm_rt2 = -(2.1f / sq(grt)) / s2.rt;
         fl = (s2.hk - 1.0f) / (hmin - 1.0f);
         fl_hk2 = 1.0f / (hmin - 1.0f);
         fl_rt2 = (-fl / (hmin - 1.0f)) * hm_rt2;
-        tfl = std::tanh(fl);
+        tfl = fm::tanh(fl);
         dfac = 0.5f + 0.5f * tfl;
         df_fl = 0.5f * (1.0f - sq(tfl));
         df_hk2 = df_fl * fl_hk2;
@@ -334,8 +334,8 @@ inline void blvar(BLContext& b, int ityp) {
 }
 
 inline void blmid(BLContext& b, int ityp) {
-    auto& s1 = b.s1;
-    auto& s2 = b.s2;
+    XFOIL_STATION(s1, b.s1);
+    XFOIL_STATION(s2, b.s2);
     const auto& p = b.par;
     float cfm_hka = 0, cfm_ma = 0, cfm_rta = 0, cfml = 0, cfml_hka = 0, cfml_ma = 0, cfml_rta = 0, hka = 0;
     float ma = 0, rta = 0;
@@ -386,8 +386,8 @@ inline void blmid(BLContext& b, int ityp) {
 }
 
 inline void bldif(BLContext& b, int ityp) {
-    auto& s1 = b.s1;
-    auto& s2 = b.s2;
+    XFOIL_STATION(s1, b.s1);
+    XFOIL_STATION(s2, b.s2);
     const auto& p = b.par;
     float ald = 0, arg = 0, ax = 0, ax_a1 = 0, ax_a2 = 0, ax_hk1 = 0, ax_hk2 = 0, ax_rt1 = 0, ax_rt2 = 0;
     float ax_t1 = 0, ax_t2 = 0, btmp = 0, cfa = 0, cfx = 0, cfx_cf1 = 0, cfx_cf2 = 0, cfx_cfm = 0;
@@ -413,10 +413,10 @@ inline void bldif(BLContext& b, int ityp) {
         hlog = 0.0f;
         ddlog = 0.0f;
     } else {
-        xlog = std::log(s2.x / s1.x);
-        ulog = std::log(s2.u / s1.u);
-        tlog = std::log(s2.t / s1.t);
-        hlog = std::log(s2.hs / s1.hs);
+        xlog = fm::log(s2.x / s1.x);
+        ulog = fm::log(s2.u / s1.u);
+        tlog = fm::log(s2.t / s1.t);
+        hlog = fm::log(s2.hs / s1.hs);
         ddlog = 1.0f;
     }
     for (int k = 1; k <= 4; ++k) {
@@ -439,11 +439,11 @@ inline void bldif(BLContext& b, int ityp) {
         hd_hk2 = -hdcon * 2.0f / s2.hk;
     }
     arg = std::fabs((s2.hk - 1.0f) / (s1.hk - 1.0f));
-    hl = std::log(arg);
+    hl = fm::log(arg);
     hl_hk1 = -1.0f / (s1.hk - 1.0f);
     hl_hk2 = 1.0f / (s2.hk - 1.0f);
     hlsq = std::fmin(sq(hl), 15.0f);
-    ehh = std::exp(-hlsq * hdcon);
+    ehh = fm::exp(-hlsq * hdcon);
     upw = 1.0f - 0.5f * ehh;
     upw_hl = ehh * hl * hdcon;
     upw_hd = 0.5f * ehh * hlsq;
@@ -537,7 +537,7 @@ inline void bldif(BLContext& b, int ityp) {
         scc_usa = -scc / (1.0f + usa);
         scc_us1 = scc_usa * 0.5f;
         scc_us2 = scc_usa * 0.5f;
-        slog = std::log(s2.s / s1.s);
+        slog = fm::log(s2.s / s1.s);
         dxi = s2.x - s1.x;
         rezc = scc * (cqa - sa * ald) * dxi - dea * 2.0f * slog + dea * 2.0f * (uq * dxi - ulog) * p.duxcon;
         z_cfa = dea * 2.0f * uq_cfa * dxi * p.duxcon;
@@ -807,7 +807,7 @@ inline void trdif(BLContext& b) {
         bl2[k][5] = b.vs2[k][2] * tt_x2 + b.vs2[k][3] * dt_x2 + b.vs2[k][4] * ut_x2 + b.vs2[k][5] * b.xt_x2;
     }
     blvar(b, 2);
-    ctr = p.ctrcon * std::exp(-p.ctrcex / (s2.hk - 1.0f));
+    ctr = p.ctrcon * fm::exp(-p.ctrcex / (s2.hk - 1.0f));
     ctr_hk2 = ctr * p.ctrcex / sq(s2.hk - 1.0f);
     st = ctr * s2.cq;
     st_tt = ctr * s2.cq_t + s2.cq * ctr_hk2 * s2.hk_t;

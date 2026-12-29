@@ -48,7 +48,7 @@ inline void hst(float hk, float rt, float msq, float& hs, float& hs_hk, float& h
         hs_hk = -(c1 * hr2 * 1.5f / (hp * hp)) + c1 * hr * 2.0f * 1.5f / hp * hr_hk;
         hs_rt = c1 * hr * 2.0f * 1.5f / hp * hr_rt + (hr2 * 1.5f / hp - 1.0f) * 4.0f / (rtz * rtz) * rtz_rt;
     } else {
-        const float grt = std::log(rtz), hdif = hk - ho, rtmp = hk - ho + 4.0f / grt;
+        const float grt = fm::log(rtz), hdif = hk - ho, rtmp = hk - ho + 4.0f / grt;
         const float r2 = rtmp * rtmp, r3 = r2 * rtmp, hd2 = hdif * hdif;
         const float htmp    = 0.007f * grt / r2 + dhsinf / hk;
         const float htmp_hk = -0.014f * grt / r3 - dhsinf / (hk * hk);
@@ -82,22 +82,22 @@ inline void cfl(float hk, float rt, float /*msq*/, float& cf, float& cf_hk, floa
 inline void cft(float hk, float rt, float msq, float cffac, float& cf, float& cf_hk, float& cf_rt, float& cf_msq) {
     constexpr float gm1 = 1.4f - 1.0f;
     const float fc = std::sqrt(1.0f + 0.5f * gm1 * msq);
-    const float grt = std::fmax(std::log(rt / fc), 3.0f);
+    const float grt = std::fmax(fm::log(rt / fc), 3.0f);
     const float gex = -1.74f - 0.31f * hk;
     const float hk_arg = -1.33f * hk;
     const float arg = -20.0f > hk_arg ? -20.0f : hk_arg; // not-a-number passes through, as in XFOIL
-    const float thk = std::tanh(4.0f - hk / 0.875f);
-    const float cfo = cffac * (0.3f * std::exp(arg) * std::pow(grt / 2.3026f, gex));
+    const float thk = fm::tanh(4.0f - hk / 0.875f);
+    const float cfo = cffac * (0.3f * fm::exp(arg) * fm::pow(grt / 2.3026f, gex));
     cf     = (cfo + 1.1e-4f * (thk - 1.0f)) / fc;
-    cf_hk  = (-1.33f * cfo - 0.31f * std::log(grt / 2.3026f) * cfo - 1.1e-4f * (1.0f - thk * thk) / 0.875f) / fc;
+    cf_hk  = (-1.33f * cfo - 0.31f * fm::log(grt / 2.3026f) * cfo - 1.1e-4f * (1.0f - thk * thk) / 0.875f) / fc;
     cf_rt  = gex * cfo / (fc * grt) / rt;
     cf_msq = gex * cfo / (fc * grt) * (-0.25f * gm1 / (fc * fc)) - 0.25f * gm1 * cf / (fc * fc);
 }
 
 inline void dil(float hk, float rt, float& di, float& di_hk, float& di_rt) {
     if (hk < 4.0f) {
-        di    = (0.00205f * std::pow(4.0f - hk, 5.5f) + 0.207f) / rt;
-        di_hk = (-0.00205f * 5.5f * std::pow(4.0f - hk, 4.5f)) / rt;
+        di    = (0.00205f * fm::pow(4.0f - hk, 5.5f) + 0.207f) / rt;
+        di_hk = (-0.00205f * 5.5f * fm::pow(4.0f - hk, 4.5f)) / rt;
     } else {
         const float hkb = hk - 4.0f, h2 = hkb * hkb, den = 1.0f + 0.02f * h2;
         di    = (-0.0016f * h2 / den + 0.207f) / rt;
@@ -121,10 +121,10 @@ inline void dilw(float hk, float rt, float& di, float& di_hk, float& di_rt) {
 inline void dampl_envelope(float hk, float th, float rt, bool extra, float& ax, float& ax_hk, float& ax_th, float& ax_rt) {
     constexpr float dgr = 0.08f;
     const float hmi = 1.0f / (hk - 1.0f), hmi_hk = -(hmi * hmi);
-    const float aa = 2.492f * std::pow(hmi, 0.43f), aa_hk = (aa / hmi) * 0.43f * hmi_hk;
-    const float bb = std::tanh(14.0f * hmi - 9.24f), bb_hk = (1.0f - bb * bb) * 14.0f * hmi_hk;
+    const float aa = 2.492f * fm::pow(hmi, 0.43f), aa_hk = (aa / hmi) * 0.43f * hmi_hk;
+    const float bb = fm::tanh(14.0f * hmi - 9.24f), bb_hk = (1.0f - bb * bb) * 14.0f * hmi_hk;
     const float grc = aa + 0.7f * (bb + 1.0f), grc_hk = aa_hk + 0.7f * bb_hk;
-    const float gr = std::log10(rt), gr_rt = 1.0f / (2.3025851f * rt);
+    const float gr = fm::log10(rt), gr_rt = 1.0f / (2.3025851f * rt);
     if (gr < grc - dgr) { ax = ax_hk = ax_th = ax_rt = 0.0f; return; }
 
     const float rn = (gr - (grc - dgr)) / (2.0f * dgr);
@@ -138,13 +138,13 @@ inline void dampl_envelope(float hk, float th, float rt, bool extra, float& ax, 
         rfac_rt = rfac_rn * rn_rt;
     }
     const float arg = 3.87f * hmi - 2.52f, arg_hk = 3.87f * hmi_hk;
-    const float ex = std::exp(-(arg * arg)), ex_hk = ex * (-2.0f * arg * arg_hk);
+    const float ex = fm::exp(-(arg * arg)), ex_hk = ex * (-2.0f * arg * arg_hk);
     const float dadr = 0.028f * (hk - 1.0f) - 0.0345f * ex, dadr_hk = 0.028f - 0.0345f * ex_hk;
     const float h2 = hmi * hmi;
     float af     = -0.05f + 2.7f * hmi - 5.5f * h2 + 3.0f * (h2 * hmi);
     float af_hmi = 2.7f - 11.0f * hmi + 9.0f * h2;
     if (extra) {
-        const float eb = std::exp(-20.0f * hmi);
+        const float eb = fm::exp(-20.0f * hmi);
         af = af + 0.1f * eb;
         af_hmi = af_hmi - 2.0f * eb;
     }
@@ -163,7 +163,7 @@ inline void dampl2(float hk, float th, float rt, float& ax, float& ax_hk, float&
     constexpr float hk1 = 3.8f, hk2 = 4.2f;
     dampl_envelope(hk, th, rt, true, ax, ax_hk, ax_th, ax_rt);
     if (hk < hk1) return;
-    const float gr = std::log10(rt), gr_rt = 1.0f / (2.3025851f * rt);
+    const float gr = fm::log10(rt), gr_rt = 1.0f / (2.3025851f * rt);
     const float hn = (hk - hk1) / (hk2 - hk1), hn_hk = 1.0f / (hk2 - hk1);
     float hfac = 1.0f, hf_hk = 0.0f;
     if (!(hn >= 1.0f)) {
@@ -172,12 +172,12 @@ inline void dampl2(float hk, float th, float rt, float& ax, float& ax_hk, float&
         hf_hk = (6.0f * hn - 6.0f * hn2) * hn_hk;
     }
     const float ax1 = ax, ax1_hk = ax_hk, ax1_th = ax_th, ax1_rt = ax_rt;
-    const float e = std::exp(-0.15f * (hk - 5.0f));
+    const float e = fm::exp(-0.15f * (hk - 5.0f));
     const float gr0 = 0.30f + 0.35f * e, gr0_hk = -(0.35f * e * 0.15f);
-    const float tnr = std::tanh(1.2f * (gr - gr0));
+    const float tnr = fm::tanh(1.2f * (gr - gr0));
     const float tnr_rt = (1.0f - tnr * tnr) * 1.2f * gr_rt, tnr_hk = -((1.0f - tnr * tnr) * 1.2f * gr0_hk);
-    float ax2    = (0.086f * tnr - 0.25f / std::pow(hk - 1.0f, 1.5f)) / th;
-    float ax2_hk = (0.086f * tnr_hk + 1.5f * 0.25f / std::pow(hk - 1.0f, 2.5f)) / th;
+    float ax2    = (0.086f * tnr - 0.25f / fm::pow(hk - 1.0f, 1.5f)) / th;
+    float ax2_hk = (0.086f * tnr_hk + 1.5f * 0.25f / fm::pow(hk - 1.0f, 2.5f)) / th;
     float ax2_rt = (0.086f * tnr_rt) / th;
     float ax2_th = -ax2 / th;
     if (ax2 < 0.0f) ax2 = ax2_hk = ax2_rt = ax2_th = 0.0f;

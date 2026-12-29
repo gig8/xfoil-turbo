@@ -110,7 +110,7 @@ inline void tgap(AirfoilData& af, float gapnew, float doc) {
             tfac = i == 1 || i == nb ? 1.0f : 0.0f;
         } else {
             const float arg = std::min((1.0f - xoc) * (1.0f / doc - 1.0f), 15.0f);
-            tfac = std::exp(-arg);
+            tfac = fm::exp(-arg);
         }
         if (af.sb[i] <= af.sble) {
             af.xb[i] = af.xb[i] + 0.5f * dgap * xoc * tfac * dxu;
@@ -172,7 +172,7 @@ inline void lerad(AirfoilData& af, float rfac, float doc) {
         const float ybarop = (by(af, sopp) - c.yle) * dxc - (bx(af, sopp) - c.xle) * dyc;
         const float xoc = xbar / chord;
         const float arg = std::min(xoc / doc, 15.0f);
-        const float tfac = 1.0f - (1.0f - srfac) * std::exp(-arg);
+        const float tfac = 1.0f - (1.0f - srfac) * fm::exp(-arg);
         const float ybarct = 0.5f * (ybar + ybarop) + tfac * 0.5f * (ybar - ybarop);
         xnew[i] = c.xle + xbar * dxc - ybarct * dyc;
         ynew[i] = c.yle + ybarct * dxc + xbar * dyc;
@@ -348,7 +348,7 @@ inline void tran(AirfoilData& af, float dx, float dy) { // XFOIL leaves the spli
 }
 
 inline void rotate(AirfoilData& af, float arad) {
-    const float sa = std::sin(arad), ca = std::cos(arad);
+    const float sa = fm::sin(arad), ca = fm::cos(arad);
     for (int i = 1; i <= af.nb; ++i) {
         const float xt = af.xb[i], yt = af.yb[i];
         af.xb[i] = ca * xt + sa * yt + 0.0f;
@@ -360,7 +360,7 @@ inline void adeg(AirfoilData& af, float a) { arad(af, a * PI_F / 180.0f); }
 
 inline float dero(AirfoilData& af) {
     const Chord c = chord_line(af);
-    const float a = std::atan2(c.yte - c.yle, c.xte - c.xle);
+    const float a = fm::atan2(c.yte - c.yle, c.xte - c.xle);
     rotate(af, a);
     refresh(af);
     return a / DTOR;
@@ -422,7 +422,7 @@ inline int cadd(AirfoilData& af, float atol, int ispl, float x1, float x2) {
     for (int i = 2; i <= n - 1; ++i) {
         const float dxm = x[i] - x[i - 1], dym = y[i] - y[i - 1], dxp = x[i + 1] - x[i], dyp = y[i + 1] - y[i];
         const float crsp = dxm * dyp - dym * dxp, dotp = dxm * dxp + dym * dyp;
-        const float aseg = crsp == 0.0f && dotp == 0.0f ? 0.0f : std::atan2(crsp, dotp);
+        const float aseg = crsp == 0.0f && dotp == 0.0f ? 0.0f : fm::atan2(crsp, dotp);
         const bool lref = std::fabs(aseg) > atolr;
         if (lref) mid(s[i] - 0.3333f * (s[i] - s[i - 1]));
         add(x[i], y[i]);

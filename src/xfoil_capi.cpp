@@ -1,5 +1,6 @@
 #include "xfoil_inverse.hpp"
 #include "xfoil_cuda.hpp"
+#include "xfoil_cuda_strict.hpp"
 #include "xfoil_dispatch.hpp"
 
 #include <cstdint>
@@ -439,11 +440,6 @@ XT_API int32_t xt_solve_batch(void** af_handles, int32_t n_af,
         jobs[j].alphas_deg.assign(all_alphas + off, all_alphas + off + len);
     }
 
-    // Strict mode has no GPU solver yet. Refuse rather than return other results.
-    if (backend != 0) {
-        for (const auto& job : jobs) if (job.cfg.strict) return -1;
-    }
-
     std::string root = detect_dll_project_root();
     if (max_wave_slots < 0) max_wave_slots = 0;
     cuda::GpuBenchStats st{};
@@ -455,6 +451,26 @@ XT_API int32_t xt_solve_batch(void** af_handles, int32_t n_af,
         res = cuda::cuda_solve_batch_cpu(airfoils, jobs, num_threads, true);
         st.total_ms = std::chrono::duration<double, std::milli>(clk::now() - t0).count();
         st.cpu_exec_ms = st.total_ms;
+    } else if (std::any_of(jobs.begin(), jobs.end(), [](const PolarJob& j) { return j.cfg.strict; })) {
+        // Strict jobs have their own kernels. The rest go to the original ones, as before.
+        std::vector<PolarJob> part[2];
+        std::vector<int> index[2];
+        for (int j = 0; j < n_jobs; ++j) {
+            part[jobs[j].cfg.strict].push_back(jobs[j]);
+            index[jobs[j].cfg.strict].push_back(j);
+        }
+        res.resize(n_jobs);
+        std::vector<std::vector<PolarPoint>> r[2];
+        r[1] = cuda_strict::solve_batch(airfoils, part[1], &st, max_wave_slots, num_threads, root);
+        if (!part[0].empty()) {
+            cuda::GpuBenchStats s0{};
+            r[0] = cuda::solve_batch_gpu(airfoils, part[0], &s0, max_wave_slots, root);
+            st.cpu_prep_ms += s0.cpu_prep_ms; st.h2d_ms += s0.h2d_ms; st.gpu_exec_ms += s0.gpu_exec_ms;
+            st.cpu_exec_ms += s0.cpu_exec_ms; st.d2h_ms += s0.d2h_ms; st.total_ms += s0.total_ms;
+            st.waves += s0.waves; st.gpu_steps += s0.gpu_steps;
+        }
+        for (int m = 0; m < 2; ++m)
+            for (size_t k = 0; k < r[m].size(); ++k) res[index[m][k]] = std::move(r[m][k]);
     } else if (backend == 1) {
         res = cuda::solve_batch_gpu(airfoils, jobs, &st, max_wave_slots, root);
     } else {

@@ -289,7 +289,7 @@ class PolarConfig:
     itmax: int = 100
     idamp: int = 0
     viscous: bool = True
-    mode: str = "original"  # one of MODES. All but "original" run on the CPU only
+    mode: str = "original"  # one of MODES
 
     def _strict(self) -> bool:
         if self.mode not in MODES:
@@ -602,8 +602,6 @@ def solve_batch(
     n_jobs = len(jobs)
     if not n_af or not n_jobs:
         raise ValueError("A batch requires airfoils and jobs")
-    if backend != "cpu" and any(cfg._strict() for _, cfg, _ in jobs):
-        raise ValueError("Only mode='original' runs on the GPU. Use backend='cpu'")
     _check_mode(_load_lib(), any(cfg._strict() for _, cfg, _ in jobs))
     af_arr = (ctypes.c_void_p * n_af)(*[af._handle for af in airfoils])
 

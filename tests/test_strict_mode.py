@@ -155,12 +155,27 @@ def test_unknown_mode_is_refused():
     raise AssertionError("an unknown mode was accepted")
 
 
-def test_strict_is_cpu_only():
-    try:
-        xt.solve_batch([xt.Airfoil.naca(12)], [(0, xt.PolarConfig(mode="windows-6.99"), [0.0])], backend="gpu")
-    except ValueError:
-        return
-    raise AssertionError("strict mode ran on the GPU")
+def test_gpu_gives_the_same_bits():
+    if not xt.cuda_init():
+        return  # no GPU here
+    airfoils = [xt.Airfoil.naca(code) for code in (12, 2412, 4415, 23012)]
+    airfoils.append(xt.Airfoil.naca(12, panel=xt.PanelParams(npan=300)))  # too many stations: solved on the CPU
+    settings = [dict(re=1e6), dict(re=2e5, ncrit=5.0), dict(re=3e6, mach=0.3), dict(re=1e6, xtr_top=0.1, xtr_bot=0.4),
+                dict(re=5e5, retyp=2), dict(re=1e5, idamp=1)]
+    jobs = [(i, xt.PolarConfig(mode="windows-6.99", itmax=20, **kw), [-2.0, 0.0, 3.0, 6.0])
+            for i in range(len(airfoils)) for kw in settings]
+    cpu, _ = xt.solve_batch(airfoils, jobs, backend="cpu")
+    gpu, stats = xt.solve_batch(airfoils, jobs, backend="gpu")
+    assert stats.gpu_steps > 0, "the GPU was not used"
+    # The same jobs in another order meet other neighbours on the GPU
+    order = list(range(len(jobs)))[::-1]
+    back, _ = xt.solve_batch(airfoils, [jobs[j] for j in order], backend="gpu")
+    again = [back[order.index(j)] for j in range(len(jobs))]
+    for a, b, c in zip(cpu, gpu, again):
+        for name in a.dtype.names:
+            nans = a[name].dtype.kind == "f"
+            assert np.array_equal(a[name], b[name], equal_nan=nans), name
+            assert np.array_equal(a[name], c[name], equal_nan=nans), name
 
 
 def test_every_processor_path_gives_the_same_bits():

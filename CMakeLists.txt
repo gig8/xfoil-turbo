@@ -189,6 +189,14 @@ if(XFOIL_BUILD_TESTS)
     set_target_properties(verify_gpu PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 endif()
 
+# Strict mode's GPU kernels include the solver's own headers and are compiled on first use, like the original ones.
+# The same list is in src/xfoil_cuda_strict.hpp.
+set(XFOIL_STRICT_CUDA_FILES)
+foreach(name cuda_strict.cuh cuda_std.hpp cuda_strict_abi.hpp types.hpp math_strict.hpp spline.hpp linalg.hpp panel.hpp bl.hpp
+        closures_strict.hpp blsys_strict.hpp blsolv.hpp march_strict.hpp iterate_strict.hpp solver.hpp)
+    list(APPEND XFOIL_STRICT_CUDA_FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/xfoil_${name}")
+endforeach()
+
 # Install layout: wheel staging installs ONLY the shared library + .cuh into XFOIL_INSTALL_PYTHON_DIR;
 # standard CMake installs lib, bin, and share/xfoil-turbo/src.
 if(XFOIL_INSTALL_PYTHON_DIR)
@@ -196,7 +204,7 @@ if(XFOIL_INSTALL_PYTHON_DIR)
         RUNTIME DESTINATION "${XFOIL_INSTALL_PYTHON_DIR}"
         LIBRARY DESTINATION "${XFOIL_INSTALL_PYTHON_DIR}"
     )
-    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/xfoil_cuda_kernels.cuh"
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/xfoil_cuda_kernels.cuh" ${XFOIL_STRICT_CUDA_FILES}
         DESTINATION "${XFOIL_INSTALL_PYTHON_DIR}"
     )
 else()
@@ -208,7 +216,7 @@ else()
     install(TARGETS xfoil_turbo
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
     )
-    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/xfoil_cuda_kernels.cuh"
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/xfoil_cuda_kernels.cuh" ${XFOIL_STRICT_CUDA_FILES}
         DESTINATION "${CMAKE_INSTALL_DATADIR}/xfoil-turbo/src"
     )
 endif()

@@ -82,6 +82,7 @@ inline void gauss4(float z[5][6], float r[5]) {
     }
 }
 
+#ifndef XFOIL_DEVICE
 // AVX-512 / scalar row-major rank-1 update: y[0..len-1] -= alpha * x[0..len-1]
 #if XFOIL_STRICT
 // XFOIL's LUDCMP: LU factors with each row weighed by its largest entry when picking the pivot.
@@ -522,6 +523,7 @@ inline void gemm_add(int M, int N, int K,
         }
     }
 }
+#endif // XFOIL_DEVICE
 
 #ifdef XFOIL_COMPUTE_NS
 } // namespace XFOIL_COMPUTE_NS

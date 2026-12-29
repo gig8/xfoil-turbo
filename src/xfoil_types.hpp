@@ -15,11 +15,25 @@
 #else
 #define XFOIL_STRICT 0
 #endif
+#include "xfoil_math_strict.hpp"
 
 namespace xfoil {
 
+// Where log, exp, pow, sin, cos, tanh, log10 and atan2 come from. Strict mode has its own copy,
+// so that the last digit does not depend on the system's library or on the processor.
+#if XFOIL_STRICT
+namespace fm = xm;
+#else
+namespace fm = std;
+#endif
+
 // Exact XFOIL 6.99 (Windows Xfoil699src) dimensioning constants
 constexpr int IQX = 500;
+#ifdef XFOIL_DEVICE
+constexpr int PANEL_MAX = 256; // on the GPU
+#else
+constexpr int PANEL_MAX = IQX;
+#endif
 constexpr int IWX = 64;     // >= IQX/8 + 2
 constexpr int IBX = 2 * IQX;
 constexpr int IZX = IQX + IWX;
@@ -98,6 +112,7 @@ struct PolarPoint {
     bool  converged = false;
 };
 
+#ifndef XFOIL_DEVICE
 // Batch polar job description for multi-core CPU / GPU parallel sweeps
 struct PolarJob {
     int airfoil_idx = 0;
@@ -217,6 +232,8 @@ struct WakeCache {
     std::vector<float> dij;         // ntot * ld_tot, row-major 0-based
 };
 
+#endif // XFOIL_DEVICE
+
 // Local BL station variables (exact 73-float layout matching XBL.INC COM1/COM2)
 struct BLStation {
     float x, u, t, d, s, ampl, u_uei, u_ms, dw;
@@ -234,6 +251,20 @@ struct BLStation {
     float cq, cq_u, cq_t, cq_d, cq_ms, cq_re;
     float de, de_u, de_t, de_d, de_ms;
 };
+
+// A station that a function works on. The GPU copies it into registers and puts it back at the end, because each
+// use of it in memory costs a thread there many times what a sum does.
+#ifdef XFOIL_DEVICE
+struct StationInRegisters {
+    BLStation& home;
+    BLStation here;
+    explicit StationInRegisters(BLStation& s) : home(s), here(s) {}
+    ~StationInRegisters() { home = here; }
+};
+#define XFOIL_STATION(name, from) StationInRegisters name##_in(from); BLStation& name = name##_in.here
+#else
+#define XFOIL_STATION(name, from) auto& name = from
+#endif
 
 // Local BL interval solver context (replaces COMMON /V_VAR*/, /V_SYS/, /V_INT/)
 struct BLContext {
@@ -269,6 +300,16 @@ struct BLContext {
     float vsr[5]{};
     float vsm[5]{};
     float vsx[5]{};
+};
+
+// Where strict mode's march down the layers has got to, see xfoil_march_strict.hpp
+struct StrictMarch {
+    bool  building, direct;   // MRCHUE rather than MRCHDU; MRCHUE's edge velocity is given
+    int   is, ibl, itbl;      // side, station, tries made there
+    int   itrold;
+    float xsi, uei, thi, dsi, ami, cti, dswaki;
+    float ueref, hkref, sens, sennew, htarg, dmax;
+    float tte, dte, cte;
 };
 
 // Full thread-local solver state for one active airfoil/polar solve
@@ -354,7 +395,9 @@ struct SolverState {
     // Pointer/storage for DIJ (0-based row-major, stride ld_dij)
     int ld_dij = 0;
     const float* dij_ptr = nullptr;
+#ifndef XFOIL_DEVICE
     std::vector<float> dij_owned;
+#endif
 
     // Compact BL Newton system arrays (1-based iv = 1..nsys)
     float va[IZX + 2][3][2]{};
@@ -363,8 +406,10 @@ struct SolverState {
     float vdel[IZX + 2][3][2]{}; // [iv][k=0..2][rhs=0..1]
 
     // 64-byte aligned heap storage for VM (legacy) and pre-permuted DIJ_sys (nsys*ld_s)
+#ifndef XFOIL_DEVICE
     std::vector<float> vm_raw;
     std::vector<float> dij_sys_raw;
+#endif
     const float* dij_sys_src = nullptr;
     int dij_sys_ist = -1;
     int dij_sys_nsys = 0;
@@ -392,20 +437,55 @@ struct SolverState {
         alignas(64) float usav_sys[IZX + 16]{};
         alignas(64) float udot0_sys[IZX + 16]{};
         alignas(64) float udot1_sys[IZX + 16]{};
+#ifndef XFOIL_DEVICE
         std::vector<float> lu_raw;
+#endif
     } schur;
 
+    // Strict mode: what one iteration hands from stage to stage, see xfoil_iterate_strict.hpp. Rows are 0-based.
+    struct StrictSystem {
+        struct Row { // how VM at this row follows from U_M
+            float d1[3], u1[3], d2[3], u2[3], xi[3];
+            float d1_u, d1_m, d2_u, d2_m, xi_ule1, xi_ule2;
+            int   kind; // 1: first station, 2: first wake station, 0: any other
+        };
+        float re_clmr = 0, msq_clmr = 0;
+        int   r_le[2]{}, r_te[2]{};
+        float dte_m[2]{}, dte_u[2]{};
+        float usav[IZX]{}, unew[IZX]{}, u_ac[IZX]{};
+        float qnew[IQX + 2]{}, q_ac[IQX + 2]{};
+        Row   row[IZX]{};
+    } sys;
+    StrictMarch march{};
+
+#ifndef XFOIL_DEVICE
     static inline float* align64(std::vector<float>& buf, size_t nfloats) {
         if (buf.size() < nfloats + 16) buf.resize(nfloats + 16, 0.0f);
         uintptr_t p = reinterpret_cast<uintptr_t>(buf.data());
         uintptr_t a = (p + 63u) & ~uintptr_t(63u);
         return reinterpret_cast<float*>(a);
     }
+#endif
 
     // Scratch row buffers (64-byte aligned for AVX-512)
     alignas(64) float te_d1_m[IZX + 16]{};
 
+#ifdef XFOIL_DEVICE
+    BLContext* bl_at; // fast memory while a stage runs, bl_kept between stages
+    BLContext  bl_kept;
+#else
     BLContext bl;
+#endif
 };
+
+// The station being solved
+inline BLContext& layer(SolverState& st) {
+#ifdef XFOIL_DEVICE
+    return *st.bl_at;
+#else
+    return st.bl;
+#endif
+}
+inline const BLContext& layer(const SolverState& st) { return layer(const_cast<SolverState&>(st)); }
 
 } // namespace xfoil

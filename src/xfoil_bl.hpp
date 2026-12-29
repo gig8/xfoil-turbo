@@ -78,7 +78,7 @@ inline void hst(float hk, float rt, float msq, float& hs, float& hs_hk, float& h
         hs_hk = -c1 * hr * hr * fac / hp + c1 * hr * 2.0f * fac * hr_hk;
         hs_rt = c1 * hr * 2.0f * fac * hr_rt + (hr * hr * fac - 1.0f) * 4.0f / (rtz * rtz) * rtz_rt;
     } else {
-        float grt = std::log(rtz);
+        float grt = fm::log(rtz);
         float hdif = hk - ho;
         float rtmp = hdif + 4.0f / grt;
         float rtmp2 = rtmp * rtmp;
@@ -118,14 +118,14 @@ inline void cfl(float hk, float rt, float /*msq*/, float& cf, float& cf_hk, floa
 inline void cft(float hk, float rt, float msq, float cffac, float& cf, float& cf_hk, float& cf_rt, float& cf_msq) {
     constexpr float gm1 = 0.4f;
     float fc = std::sqrt(1.0f + 0.5f * gm1 * msq);
-    float grt = std::max(std::log(rt / fc), 3.0f);
+    float grt = std::max(fm::log(rt / fc), 3.0f);
     float gex = -1.74f - 0.31f * hk;
     float arg = std::max(-20.0f, -1.33f * hk);
-    float thk = std::tanh(4.0f - hk / 0.875f);
+    float thk = fm::tanh(4.0f - hk / 0.875f);
     float grtn = grt / 2.3026f;
-    float cfo = cffac * 0.3f * std::exp(arg) * std::pow(grtn, gex);
+    float cfo = cffac * 0.3f * fm::exp(arg) * fm::pow(grtn, gex);
     cf = (cfo + 1.1e-4f * (thk - 1.0f)) / fc;
-    cf_hk = (-1.33f * cfo - 0.31f * std::log(grtn) * cfo - 1.1e-4f * (1.0f - thk * thk) / 0.875f) / fc;
+    cf_hk = (-1.33f * cfo - 0.31f * fm::log(grtn) * cfo - 1.1e-4f * (1.0f - thk * thk) / 0.875f) / fc;
     cf_rt = gex * cfo / (fc * grt) / rt;
     cf_msq = gex * cfo / (fc * grt) * (-0.25f * gm1 / (fc * fc)) - 0.25f * gm1 * cf / (fc * fc);
 }
@@ -133,7 +133,7 @@ inline void cft(float hk, float rt, float msq, float cffac, float& cf, float& cf
 inline void dil(float hk, float rt, float& di, float& di_hk, float& di_rt) {
     if (hk < 4.0f) {
         float d = 4.0f - hk;
-        float p45 = std::pow(d, 4.5f);
+        float p45 = fm::pow(d, 4.5f);
         di = (0.00205f * p45 * d + 0.207f) / rt;
         di_hk = (-0.00205f * 5.5f * p45) / rt;
     } else {
@@ -161,16 +161,16 @@ inline void dampl(float hk, float th, float rt, float& ax, float& ax_hk, float& 
     float hmi = 1.0f / (hk - 1.0f);
     float hmi_hk = -hmi * hmi;
 
-    float aa = 2.492f * std::pow(hmi, 0.43f);
+    float aa = 2.492f * fm::pow(hmi, 0.43f);
     float aa_hk = (aa / hmi) * 0.43f * hmi_hk;
 
-    float bb = std::tanh(14.0f * hmi - 9.24f);
+    float bb = fm::tanh(14.0f * hmi - 9.24f);
     float bb_hk = (1.0f - bb * bb) * 14.0f * hmi_hk;
 
     float grcrit = aa + 0.7f * (bb + 1.0f);
     float grc_hk = aa_hk + 0.7f * bb_hk;
 
-    float gr = std::log10(rt);
+    float gr = fm::log10(rt);
     float gr_rt = 1.0f / (2.3025851f * rt);
 
     if (gr < grcrit - dgr) {
@@ -193,7 +193,7 @@ inline void dampl(float hk, float th, float rt, float& ax, float& ax_hk, float& 
 
     float arg = 3.87f * hmi - 2.52f;
     float arg_hk = 3.87f * hmi_hk;
-    float ex = std::exp(-arg * arg);
+    float ex = fm::exp(-arg * arg);
     float ex_hk = ex * (-2.0f * arg * arg_hk);
     float dadr = 0.028f * (hk - 1.0f) - 0.0345f * ex;
     float dadr_hk = 0.028f - 0.0345f * ex_hk;
@@ -214,13 +214,13 @@ inline void dampl2(float hk, float th, float rt, float& ax, float& ax_hk, float&
     constexpr float hk1 = 3.8f, hk2 = 4.2f;
     float hmi = 1.0f / (hk - 1.0f);
     float hmi_hk = -hmi * hmi;
-    float aa = 2.492f * std::pow(hmi, 0.43f);
+    float aa = 2.492f * fm::pow(hmi, 0.43f);
     float aa_hk = (aa / hmi) * 0.43f * hmi_hk;
-    float bb = std::tanh(14.0f * hmi - 9.24f);
+    float bb = fm::tanh(14.0f * hmi - 9.24f);
     float bb_hk = (1.0f - bb * bb) * 14.0f * hmi_hk;
     float grc = aa + 0.7f * (bb + 1.0f);
     float grc_hk = aa_hk + 0.7f * bb_hk;
-    float gr = std::log10(rt);
+    float gr = fm::log10(rt);
     float gr_rt = 1.0f / (2.3025851f * rt);
 
     if (gr < grc - dgr) {
@@ -239,12 +239,12 @@ inline void dampl2(float hk, float th, float rt, float& ax, float& ax_hk, float&
         }
         float arg = 3.87f * hmi - 2.52f;
         float arg_hk = 3.87f * hmi_hk;
-        float ex = std::exp(-arg * arg);
+        float ex = fm::exp(-arg * arg);
         float ex_hk = ex * (-2.0f * arg * arg_hk);
         float dadr = 0.028f * (hk - 1.0f) - 0.0345f * ex;
         float dadr_hk = 0.028f - 0.0345f * ex_hk;
         float brg = -20.0f * hmi;
-        float ebrg = std::exp(brg);
+        float ebrg = fm::exp(brg);
         float af = -0.05f + 2.7f * hmi - 5.5f * hmi * hmi + 3.0f * hmi * hmi * hmi + 0.1f * ebrg;
         float af_hmi = 2.7f - 11.0f * hmi + 9.0f * hmi * hmi - 2.0f * ebrg;
         float af_hk = af_hmi * hmi_hk;
@@ -262,13 +262,13 @@ inline void dampl2(float hk, float th, float rt, float& ax, float& ax_hk, float&
     float hf_hk = (hnorm >= 1.0f) ? 0.0f : ((6.0f * hnorm - 6.0f * hnorm * hnorm) * hn_hk);
 
     float ax1 = ax, ax1_hk = ax_hk, ax1_th = ax_th, ax1_rt = ax_rt;
-    float gr0 = 0.30f + 0.35f * std::exp(-0.15f * (hk - 5.0f));
-    float gr0_hk = -0.35f * std::exp(-0.15f * (hk - 5.0f)) * 0.15f;
-    float tnr = std::tanh(1.2f * (gr - gr0));
+    float gr0 = 0.30f + 0.35f * fm::exp(-0.15f * (hk - 5.0f));
+    float gr0_hk = -0.35f * fm::exp(-0.15f * (hk - 5.0f)) * 0.15f;
+    float tnr = fm::tanh(1.2f * (gr - gr0));
     float tnr_rt =  (1.0f - tnr * tnr) * 1.2f * gr_rt;
     float tnr_hk = -(1.0f - tnr * tnr) * 1.2f * gr0_hk;
-    float ax2 = (0.086f * tnr - 0.25f / std::pow(hk - 1.0f, 1.5f)) / th;
-    float ax2_hk = (0.086f * tnr_hk + 1.5f * 0.25f / std::pow(hk - 1.0f, 2.5f)) / th;
+    float ax2 = (0.086f * tnr - 0.25f / fm::pow(hk - 1.0f, 1.5f)) / th;
+    float ax2_hk = (0.086f * tnr_hk + 1.5f * 0.25f / fm::pow(hk - 1.0f, 2.5f)) / th;
     float ax2_rt = (0.086f * tnr_rt) / th;
     float ax2_th = -ax2 / th;
     if (ax2 < 0.0f) { ax2 = ax2_hk = ax2_rt = ax2_th = 0.0f; }
@@ -309,7 +309,7 @@ inline void axset(float hk1, float t1, float rt1, float a1,
     if (arg <= 0.0f) {
         exn = 1.0f; exn_a1 = 0.0f; exn_a2 = 0.0f;
     } else {
-        exn = std::exp(-arg);
+        exn = fm::exp(-arg);
         exn_a1 = 10.0f * exn;
         exn_a2 = 10.0f * exn;
     }
@@ -360,7 +360,7 @@ inline void blkin(BLContext& b) {
     s2.m_u  = 2.0f * s2.m * tr2 / u2;
     s2.m_ms = u2sq * tr2 / (b.gm1bl * herat) * b.hstinv_ms;
 
-    float trp = std::pow(tr2, -1.0f / b.gm1bl);
+    float trp = fm::pow(tr2, -1.0f / b.gm1bl);
     s2.r    = b.rstbl * trp;
     s2.r_u  = -s2.r / tr2 * 0.5f * s2.m_u;
     s2.r_ms = -s2.r / tr2 * 0.5f * s2.m_ms + b.rstbl_ms * trp;
@@ -520,13 +520,13 @@ inline void blvar(BLContext& b, int ityp) {
         s2.di_ms = di_hs * s2.hs_ms + di_us * s2.us_ms + di_cft * cf2t_ms;
         s2.di_re = di_hs * s2.hs_re + di_us * s2.us_re + di_cft * cf2t_re;
 
-        float grt = std::log(s2.rt);
+        float grt = fm::log(s2.rt);
         float hmin = 1.0f + 2.1f / grt;
         float hm_rt = -(2.1f / (grt * grt)) / s2.rt;
         float fl = (s2.hk - 1.0f) / (hmin - 1.0f);
         float fl_hk = 1.0f / (hmin - 1.0f);
         float fl_rt = (-fl / (hmin - 1.0f)) * hm_rt;
-        float tfl = std::tanh(fl);
+        float tfl = fm::tanh(fl);
         float dfac = 0.5f + 0.5f * tfl;
         float df_fl = 0.5f * (1.0f - tfl * tfl);
         float df_hk = df_fl * fl_hk;
@@ -845,10 +845,10 @@ inline void bldif(BLContext& b, int ityp) {
     if (ityp == 0) {
         xlog = 1.0f; ulog = b.bule; tlog = 0.5f * (1.0f - b.bule); hlog = 0.0f; ddlog = 0.0f;
     } else {
-        xlog = std::log(s2.x / s1.x);
-        ulog = std::log(s2.u / s1.u);
-        tlog = std::log(s2.t / s1.t);
-        hlog = std::log(s2.hs / s1.hs);
+        xlog = fm::log(s2.x / s1.x);
+        ulog = fm::log(s2.u / s1.u);
+        tlog = fm::log(s2.t / s1.t);
+        hlog = fm::log(s2.hs / s1.hs);
         ddlog = 1.0f;
     }
 
@@ -866,12 +866,12 @@ inline void bldif(BLContext& b, int ityp) {
     float hd_hk2 = -hdcon * 2.0f / s2.hk;
 
     float arg = std::fabs((s2.hk - 1.0f) / (s1.hk - 1.0f));
-    float hl = std::log(arg);
+    float hl = fm::log(arg);
     float hl_hk1 = -1.0f / (s1.hk - 1.0f);
     float hl_hk2 =  1.0f / (s2.hk - 1.0f);
 
     float hlsq = std::min(hl * hl, 15.0f);
-    float ehh = std::exp(-hlsq * hdcon);
+    float ehh = fm::exp(-hlsq * hdcon);
     float upw = 1.0f - 0.5f * ehh;
     float upw_hl = ehh * hl * hdcon;
     float upw_hd = 0.5f * ehh * hlsq;
@@ -945,7 +945,7 @@ inline void bldif(BLContext& b, int ityp) {
         float scc = p.sccon * 1.333f / (1.0f + usa);
         float scc_usa = -scc / (1.0f + usa);
 
-        float slog = std::log(s2.s / s1.s);
+        float slog = fm::log(s2.s / s1.s);
         float dxi = s2.x - s1.x;
 
         float rezc = scc * (cqa - sa * ald) * dxi - dea * 2.0f * slog + dea * 2.0f * (uq * dxi - ulog) * p.duxcon;
@@ -1211,7 +1211,7 @@ inline void trdif(BLContext& b) {
 
     // Turbulent part XT..X2
     blvar(b, 2);
-    float ctr = b.par.ctrcon * std::exp(-b.par.ctrcex / (s2.hk - 1.0f));
+    float ctr = b.par.ctrcon * fm::exp(-b.par.ctrcex / (s2.hk - 1.0f));
     float ctr_hk2 = ctr * b.par.ctrcex / ((s2.hk - 1.0f) * (s2.hk - 1.0f));
     float st = ctr * s2.cq;
     float st_tt = ctr * s2.cq_t  + s2.cq * ctr_hk2 * s2.hk_t;
@@ -1351,13 +1351,13 @@ inline void dslim(float& dstr, float thet, float /*uedg*/, float msq, float hkli
 
 inline void xifset(SolverState& st, int is) {
     if (st.xstrip[is] >= 1.0f) {
-        st.bl.xiforc = st.xssi[is][st.iblte[is]];
+        layer(st).xiforc = st.xssi[is][st.iblte[is]];
         return;
     }
     float chx = st.xte - st.xle;
     float chy = st.yte - st.yle;
     float chsq = chx * chx + chy * chy;
-    float w1[IQX + 2], w3[IQX + 2];
+    float w1[PANEL_MAX + 2], w3[PANEL_MAX + 2];
     for (int i = 1; i <= st.n; ++i) {
         w1[i] = ((st.x[i] - st.xle) * chx + (st.y[i] - st.yle) * chy) / chsq;
     }
@@ -1371,7 +1371,7 @@ inline void xifset(SolverState& st, int is) {
         } else {
             str = st.sst + (st.s[1] - st.sst) * (-st.xstrip[0]);
         }
-        st.bl.xiforc = mit_min(XFOIL_STRICT, st.sst - str, st.xssi[0][st.iblte[0]]);
+        layer(st).xiforc = mit_min(XFOIL_STRICT, st.sst - str, st.xssi[0][st.iblte[0]]);
     } else {
         float str;
         if (st.xstrip[1] >= 0.0f) {
@@ -1380,13 +1380,14 @@ inline void xifset(SolverState& st, int is) {
         } else {
             str = st.sst + (st.s[st.n] - st.sst) * (-st.xstrip[1]);
         }
-        st.bl.xiforc = mit_min(XFOIL_STRICT, str - st.sst, st.xssi[1][st.iblte[1]]);
+        layer(st).xiforc = mit_min(XFOIL_STRICT, str - st.sst, st.xssi[1][st.iblte[1]]);
     }
-    if (st.bl.xiforc < 0.0f) {
-        st.bl.xiforc = st.xssi[is][st.iblte[is]];
+    if (layer(st).xiforc < 0.0f) {
+        layer(st).xiforc = st.xssi[is][st.iblte[is]];
     }
 }
 
+#ifndef XFOIL_DEVICE // strict mode has its own, in xfoil_march_strict.hpp
 inline void mrchue(SolverState& st) {
     auto& b = st.bl;
     constexpr float hlmax = 3.8f;
@@ -1456,9 +1457,9 @@ inline void mrchue(SolverState& st) {
                     b.vsrez[4] = 0.0f;
                     gauss4(b.vs2, b.vsrez);
 
-                    dmax = mit_max(XFOIL_STRICT, std::fabs(b.vsrez[2] / thi), std::fabs(b.vsrez[3] / dsi));
-                    if (ibl <  st.itran[is]) dmax = mit_max(XFOIL_STRICT, dmax, std::fabs(b.vsrez[1] / 10.0f));
-                    if (ibl >= st.itran[is]) dmax = mit_max(XFOIL_STRICT, dmax, std::fabs(b.vsrez[1] / cti));
+                    dmax = std::max(std::fabs(b.vsrez[2] / thi), std::fabs(b.vsrez[3] / dsi));
+                    if (ibl <  st.itran[is]) dmax = std::max(dmax, std::fabs(b.vsrez[1] / 10.0f));
+                    if (ibl >= st.itran[is]) dmax = std::max(dmax, std::fabs(b.vsrez[1] / cti));
 
                     float rlx = (dmax > 0.3f) ? (0.3f / dmax) : 1.0f;
                     if (ibl != st.iblte[is] + 1) {
@@ -1485,17 +1486,13 @@ inline void mrchue(SolverState& st) {
                             float hk2 = b.s1.hk;
                             for (int q = 0; q < 3; ++q) {
                                 float hm1 = hk2 - 1.0f;
-#if XFOIL_STRICT
-                                hk2 = hk2 - (hk2 + cst * cube(hm1) - b.s1.hk) / (1.0f + 3.0f * cst * sq(hm1));
-#else
                                 hk2 -= (hk2 + cst * hm1 * hm1 * hm1 - b.s1.hk) / (1.0f + 3.0f * cst * hm1 * hm1);
-#endif
                             }
                             htarg = hk2;
                         } else {
                             htarg = b.s1.hk - 0.15f * (b.s2.x - b.s1.x) / b.s1.t;
                         }
-                        htarg = mit_max(XFOIL_STRICT, htarg, b.wake ? 1.01f : hmax);
+                        htarg = std::max(htarg, b.wake ? 1.01f : hmax);
                         continue;
                     }
                 } else {
@@ -1506,14 +1503,10 @@ inline void mrchue(SolverState& st) {
                     b.vsrez[4]  = htarg - b.s2.hk;
                     gauss4(b.vs2, b.vsrez);
 
-#if XFOIL_STRICT
-                    dmax = mit_max(true, mit_max(true, std::fabs(b.vsrez[2] / thi), std::fabs(b.vsrez[3] / dsi)), std::fabs(b.vsrez[4] / uei));
-#else
                     dmax = std::max({std::fabs(b.vsrez[2] / thi),
                                      std::fabs(b.vsrez[3] / dsi),
                                      std::fabs(b.vsrez[4] / uei)});
-#endif
-                    if (ibl >= st.itran[is]) dmax = mit_max(XFOIL_STRICT, dmax, std::fabs(b.vsrez[1] / cti));
+                    if (ibl >= st.itran[is]) dmax = std::max(dmax, std::fabs(b.vsrez[1] / cti));
                     float rlx = (dmax > 0.3f) ? (0.3f / dmax) : 1.0f;
                     if (ibl >= st.itran[is]) cti += rlx * b.vsrez[1];
                     thi += rlx * b.vsrez[2];
@@ -1522,8 +1515,8 @@ inline void mrchue(SolverState& st) {
                 }
 
                 if (ibl >= st.itran[is]) {
-                    cti = mit_min(XFOIL_STRICT, cti, 0.30f);
-                    cti = mit_max(XFOIL_STRICT, cti, 1.0e-7f);
+                    cti = std::min(cti, 0.30f);
+                    cti = std::max(cti, 1.0e-7f);
                 }
                 float hklim = (ibl <= st.iblte[is]) ? 1.02f : 1.00005f;
                 float msq = uei * uei * b.hstinv / (b.gm1bl * (1.0f - 0.5f * uei * uei * b.hstinv));
@@ -1535,9 +1528,9 @@ inline void mrchue(SolverState& st) {
             }
 
             if (!conv) {
-                if ((XFOIL_STRICT ? !(dmax <= 0.1f) : dmax > 0.1f) && ibl > 3) {
+                if (dmax > 0.1f && ibl > 3) {
                     if (ibl <= st.iblte[is]) {
-                        float sr = XFOIL_STRICT ? std::pow(st.xssi[is][ibl] / st.xssi[is][ibm], 0.5f) : std::sqrt(st.xssi[is][ibl] / st.xssi[is][ibm]);
+                        float sr = std::sqrt(st.xssi[is][ibl] / st.xssi[is][ibm]);
                         thi = st.thet[is][ibm] * sr;
                         dsi = st.dstr[is][ibm] * sr;
                     } else if (ibl == st.iblte[is] + 1) {
@@ -1559,17 +1552,9 @@ inline void mrchue(SolverState& st) {
                     ami = b.s2.ampl;
                     st.itran[is] = b.tran ? ibl : (ibl + 2);
                 }
-#if XFOIL_STRICT // XFOIL sets the laminar or turbulent values first, then the wake's over them
-                const int ityp = (ibl < st.itran[is]) ? 1 : 2;
-                blvar(b, ityp);
-                if (b.wake) blvar(b, 3);
-                blmid(b, ityp);
-                if (b.wake) blmid(b, 3);
-#else
                 if (ibl < st.itran[is]) { blvar(b, 1); blmid(b, 1); }
                 else if (b.wake)        { blvar(b, 3); blmid(b, 3); }
                 else                    { blvar(b, 2); blmid(b, 2); }
-#endif
             }
 
             st.ctau[is][ibl] = (ibl < st.itran[is]) ? ami : cti;
@@ -1605,11 +1590,7 @@ inline void mrchdu(SolverState& st, bool skip_hk_extrap = false) {
     auto& b = st.bl;
     constexpr float deps = 5.0e-6f;
     constexpr float senswt = 1000.0f;
-    // After a failed station in the wake, XFOIL restarts from the edge velocity of
-    // the previous station (MRCHDU in xbl.f). Strict mode does the same.
-    const int wake_restart = XFOIL_STRICT ? 1 : 0;
 
-    float ami_keep = 0.0f;
     for (int is = 0; is < 2; ++is) {
         b.amcrit = st.acrit[is];
         xifset(st, is);
@@ -1620,7 +1601,6 @@ inline void mrchdu(SolverState& st, bool skip_hk_extrap = false) {
         b.turb = false;
         st.itran[is] = st.iblte[is];
         float sens = 0.0f, sennew = 0.0f;
-        float& ami_prev = ami_keep;
 
         for (int ibl = 2; ibl <= st.nbl[is]; ++ibl) {
             int ibm = ibl - 1;
@@ -1632,7 +1612,7 @@ inline void mrchdu(SolverState& st, bool skip_hk_extrap = false) {
             float thi = st.thet[is][ibl];
             float dsi = st.dstr[is][ibl];
 
-            float ami = XFOIL_STRICT ? ami_prev : 0.0f, cti = 0.03f;
+            float ami = 0.0f, cti = 0.03f;
             if (ibl < itrold) {
                 ami = st.ctau[is][ibl];
                 cti = 0.03f;
@@ -1642,8 +1622,8 @@ inline void mrchdu(SolverState& st, bool skip_hk_extrap = false) {
             }
 
             float dswaki = b.wake ? st.wgap[ibl - st.iblte[is]] : 0.0f;
-            if (ibl <= st.iblte[is]) dsi = mit_max(XFOIL_STRICT, dsi - dswaki, 1.02000f * thi) + dswaki;
-            else                     dsi = mit_max(XFOIL_STRICT, dsi - dswaki, 1.00005f * thi) + dswaki;
+            if (ibl <= st.iblte[is]) dsi = std::max(dsi - dswaki, 1.02000f * thi) + dswaki;
+            else                     dsi = std::max(dsi - dswaki, 1.00005f * thi) + dswaki;
 
             float ueref = 1.0f, hkref = 2.0f;
             float dmax = 0.0f;
@@ -1721,14 +1701,10 @@ inline void mrchdu(SolverState& st, bool skip_hk_extrap = false) {
 
                 gauss4(b.vs2, b.vsrez);
 
-#if XFOIL_STRICT
-                    dmax = mit_max(true, mit_max(true, std::fabs(b.vsrez[2] / thi), std::fabs(b.vsrez[3] / dsi)), std::fabs(b.vsrez[4] / uei));
-#else
-                    dmax = std::max({std::fabs(b.vsrez[2] / thi),
+                dmax = std::max({std::fabs(b.vsrez[2] / thi),
                                  std::fabs(b.vsrez[3] / dsi),
                                  std::fabs(b.vsrez[4] / uei)});
-#endif
-                if (ibl >= st.itran[is]) dmax = mit_max(XFOIL_STRICT, dmax, std::fabs(b.vsrez[1] / (10.0f * cti)));
+                if (ibl >= st.itran[is]) dmax = std::max(dmax, std::fabs(b.vsrez[1] / (10.0f * cti)));
                 float rlx = (dmax > 0.3f) ? (0.3f / dmax) : 1.0f;
 
                 if (ibl <  st.itran[is]) ami += rlx * b.vsrez[1];
@@ -1738,8 +1714,8 @@ inline void mrchdu(SolverState& st, bool skip_hk_extrap = false) {
                 uei += rlx * b.vsrez[4];
 
                 if (ibl >= st.itran[is]) {
-                    cti = mit_min(XFOIL_STRICT, cti, 0.30f);
-                    cti = mit_max(XFOIL_STRICT, cti, 1.0e-7f);
+                    cti = std::min(cti, 0.30f);
+                    cti = std::max(cti, 1.0e-7f);
                 }
                 float hklim = (ibl <= st.iblte[is]) ? 1.02f : 1.00005f;
                 float msq = uei * uei * b.hstinv / (b.gm1bl * (1.0f - 0.5f * uei * uei * b.hstinv));
@@ -1751,19 +1727,19 @@ inline void mrchdu(SolverState& st, bool skip_hk_extrap = false) {
             }
 
             if (!conv) {
-                if ((XFOIL_STRICT ? !(dmax <= 0.1f) : dmax > 0.1f) && ibl > 3) {
+                if (dmax > 0.1f && ibl > 3) {
                     if (ibl <= st.iblte[is]) {
-                        float sr = XFOIL_STRICT ? std::pow(st.xssi[is][ibl] / st.xssi[is][ibm], 0.5f) : std::sqrt(st.xssi[is][ibl] / st.xssi[is][ibm]);
+                        float sr = std::sqrt(st.xssi[is][ibl] / st.xssi[is][ibm]);
                         thi = st.thet[is][ibm] * sr;
                         dsi = st.dstr[is][ibm] * sr;
                         uei = st.uedg[is][ibm];
                     } else if (ibl == st.iblte[is] + 1) {
-                        cti = cte; thi = tte; dsi = dte; uei = st.uedg[is][ibl - wake_restart];
+                        cti = cte; thi = tte; dsi = dte; uei = st.uedg[is][ibl];
                     } else {
                         thi = st.thet[is][ibm];
                         float ratlen = (st.xssi[is][ibl] - st.xssi[is][ibm]) / (10.0f * st.dstr[is][ibm]);
                         dsi = (st.dstr[is][ibm] + thi * ratlen) / (1.0f + ratlen);
-                        uei = st.uedg[is][ibl - wake_restart];
+                        uei = st.uedg[is][ibl];
                     }
                     if (ibl == st.itran[is]) cti = 0.05f;
                     if (ibl >  st.itran[is]) cti = st.ctau[is][ibm];
@@ -1775,21 +1751,12 @@ inline void mrchdu(SolverState& st, bool skip_hk_extrap = false) {
                     ami = b.s2.ampl;
                     st.itran[is] = b.tran ? ibl : (ibl + 2);
                 }
-#if XFOIL_STRICT // XFOIL sets the laminar or turbulent values first, then the wake's over them
-                const int ityp = (ibl < st.itran[is]) ? 1 : 2;
-                blvar(b, ityp);
-                if (b.wake) blvar(b, 3);
-                blmid(b, ityp);
-                if (b.wake) blmid(b, 3);
-#else
                 if (ibl < st.itran[is]) { blvar(b, 1); blmid(b, 1); }
                 else if (b.wake)        { blvar(b, 3); blmid(b, 3); }
                 else                    { blvar(b, 2); blmid(b, 2); }
-#endif
             }
 
             sens = sennew;
-            ami_prev = ami;
             st.ctau[is][ibl] = (ibl < st.itran[is]) ? ami : cti;
             st.thet[is][ibl] = thi;
             st.dstr[is][ibl] = dsi;
@@ -1814,6 +1781,7 @@ inline void mrchdu(SolverState& st, bool skip_hk_extrap = false) {
         }
     }
 }
+#endif // XFOIL_DEVICE
 
 #ifdef XFOIL_COMPUTE_NS
 } // namespace XFOIL_COMPUTE_NS

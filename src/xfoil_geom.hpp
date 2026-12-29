@@ -84,9 +84,9 @@ inline void apcalc(AirfoilData& af) {
         float sx = af.x[i + 1] - af.x[i];
         float sy = af.y[i + 1] - af.y[i];
         if (sx == 0.0f && sy == 0.0f) {
-            af.apanel[i] = std::atan2(-af.ny[i], -af.nx[i]);
+            af.apanel[i] = fm::atan2(-af.ny[i], -af.nx[i]);
         } else {
-            af.apanel[i] = std::atan2(sx, -sy);
+            af.apanel[i] = fm::atan2(sx, -sy);
         }
     }
     if (af.sharp) {
@@ -94,7 +94,7 @@ inline void apcalc(AirfoilData& af) {
     } else {
         float sx = af.x[1] - af.x[n];
         float sy = af.y[1] - af.y[n];
-        af.apanel[n] = std::atan2(-sx, sy) + PI_F;
+        af.apanel[n] = fm::atan2(-sx, sy) + PI_F;
     }
 }
 
@@ -442,7 +442,7 @@ inline bool generate_naca(AirfoilData& af, int ides, const PanelParams& pp = Pan
         for (int i = 1; i <= nside; ++i) {
             float frac = static_cast<float>(i - 1) / static_cast<float>(nside - 1);
             if (i == nside) xx[i] = 1.0f;
-            else xx[i] = 1.0f - anp * frac * std::pow(1.0f - frac, an) - std::pow(1.0f - frac, anp);
+            else xx[i] = 1.0f - anp * frac * fm::pow(1.0f - frac, an) - fm::pow(1.0f - frac, anp);
 
             float xi = xx[i];
 #if XFOIL_STRICT // XFOIL takes the powers first
@@ -489,7 +489,7 @@ inline bool generate_naca(AirfoilData& af, int ides, const PanelParams& pp = Pan
         for (int i = 1; i <= nside; ++i) {
             float frac = static_cast<float>(i - 1) / static_cast<float>(nside - 1);
             if (i == nside) xx[i] = 1.0f;
-            else xx[i] = 1.0f - anp * frac * std::pow(1.0f - frac, an) - std::pow(1.0f - frac, anp);
+            else xx[i] = 1.0f - anp * frac * fm::pow(1.0f - frac, an) - fm::pow(1.0f - frac, anp);
 
             float xi = xx[i];
 #if XFOIL_STRICT // XFOIL takes the powers first
@@ -807,7 +807,7 @@ inline void flap_sss(float ss, float& s1, float& s2, float del, float xbf, float
                      const float* x, const float* xp, const float* y, const float* yp, const float* s, int n, int iside) {
     const float eps = 1.0e-5f;
     float stot = std::fabs(s[n] - s[1]);
-    float sind = std::sin(0.5f * std::fabs(del));
+    float sind = fm::sin(0.5f * std::fabs(del));
     float ssgn = (iside == 1) ? -1.0f : 1.0f;
 
     float sx0 = seval(ss, x, xp, s, n) - xbf;
@@ -996,7 +996,7 @@ inline bool gdes_flap(AirfoilData& af, float xhinge, float yhinge, float deg_dow
     const int removed = std::max(it1 - it2 - 1, 0) + std::max(ib2 - ib1 - 1, 0);
     if (!(static_cast<float>(nb - removed) + added <= static_cast<float>(IBX))) return false; // also when not a number
 
-    float sind = std::sin(rdef), cosd = std::cos(rdef);
+    float sind = fm::sin(rdef), cosd = fm::cos(rdef);
     for (int i = 1; i <= nb; ++i) {
         if (i >= it1 && i <= ib1) continue;
         float xbar = af.xb[i] - xbf;
@@ -1034,7 +1034,7 @@ inline bool gdes_flap(AirfoilData& af, float xhinge, float yhinge, float deg_dow
             float xbar = xt1 - xbf, ybar = yt1 - ybf;
             for (int ip = 1; ip <= npadd; ++ip) {
                 float ang = dang * (static_cast<float>(ip) - 0.5f);
-                float ca = std::cos(ang), sa = std::sin(ang);
+                float ca = fm::cos(ang), sa = fm::sin(ang);
                 af.xb[it1 - ip] = xbf + xbar * ca + ybar * sa;
                 af.yb[it1 - ip] = ybf - xbar * sa + ybar * ca;
             }
@@ -1070,7 +1070,7 @@ inline bool gdes_flap(AirfoilData& af, float xhinge, float yhinge, float deg_dow
             float xbar = xb1 - xbf, ybar = yb1 - ybf;
             for (int ip = 1; ip <= npadd; ++ip) {
                 float ang = dang * (static_cast<float>(ip) - 0.5f);
-                float ca = std::cos(ang), sa = std::sin(ang);
+                float ca = fm::cos(ang), sa = fm::sin(ang);
                 af.xb[ib1 + ip] = xbf + xbar * ca + ybar * sa;
                 af.yb[ib1 + ip] = ybf - xbar * sa + ybar * ca;
             }
@@ -1128,7 +1128,7 @@ inline void gdes_tgap(AirfoilData& af, float doc, float blend_dist = 0.8f,
     for (int i = 1; i <= nb; ++i) {
         float xoc = ((af.xb[i] - xle) * (xte - xle) + (af.yb[i] - yle) * (yte - yle)) / (chord * chord);
         float arg = std::min(std::max((1.0f - xoc) * (1.0f / b - 1.0f), 0.0f), 15.0f);
-        float tfac = xoc * std::exp(-arg);
+        float tfac = xoc * fm::exp(-arg);
         float sgn = (af.sb[i] < af.sble) ? 0.5f : -0.5f;
         af.xb[i] += sgn * dgap * tfac * dxn;
         af.yb[i] += sgn * dgap * tfac * dyn;
@@ -1156,7 +1156,7 @@ inline int gdes_cadd(AirfoilData& af, float atol_deg = -1.0f, int ispl = 1,
         float dxp = af.xb[i + 1] - af.xb[i], dyp = af.yb[i + 1] - af.yb[i];
         float crsp = dxm * dyp - dym * dxp;
         float dotp = dxm * dxp + dym * dyp;
-        float aseg = (crsp == 0.0f && dotp == 0.0f) ? 0.0f : std::atan2(crsp, dotp);
+        float aseg = (crsp == 0.0f && dotp == 0.0f) ? 0.0f : fm::atan2(crsp, dotp);
         amax = std::max(amax, std::fabs(aseg) / DTOR_F);
     }
     if (atol_deg < 0.0f) atol_deg = 0.5f * amax;
@@ -1186,7 +1186,7 @@ inline int gdes_cadd(AirfoilData& af, float atol_deg = -1.0f, int ispl = 1,
         float dxp = af.xb[i + 1] - af.xb[i], dyp = af.yb[i + 1] - af.yb[i];
         float crsp = dxm * dyp - dym * dxp;
         float dotp = dxm * dxp + dym * dyp;
-        float aseg = (crsp == 0.0f && dotp == 0.0f) ? 0.0f : std::atan2(crsp, dotp);
+        float aseg = (crsp == 0.0f && dotp == 0.0f) ? 0.0f : fm::atan2(crsp, dotp);
         bool lref = std::fabs(aseg) > atolr;
 
         if (lref) {
