@@ -5,6 +5,9 @@
 #include <algorithm>
 #include <cstdint>
 #include <vector>
+#if XFOIL_STRICT && !defined(XFOIL_DEVICE)
+#include "xfoil_wide.hpp"
+#endif
 
 #if defined(__AVX512F__) || defined(__AVX2__)
 #include <immintrin.h>
@@ -126,8 +129,41 @@ inline void ludcmp(float* a, int n, int ld, int* indx) {
 
 // XFOIL's BAKSUB for each of the nrhs columns of b (n rows, stored by rows).
 inline void baksub(const float* a, int n, int ld, const int* indx, float* b, int nrhs, int ldb) {
+    int c = 0;
+#ifdef XFOIL_WIDE
+    // Right-hand sides do not meet, so 16 are solved together. XFOIL passes over the zeros a column starts with.
+    // Taking off a multiple of zero gives the same number.
+    constexpr int R = 16 / Wide::N;
+    std::vector<float> xs(static_cast<size_t>(n) * 16);
+    const auto take_all = [&](Wide* sum, const float* row, int from, int to) {
+        for (int j = from; j < to; ++j) {
+            const Wide m = Wide::all(row[j]);
+            for (int k = 0; k < R; ++k) sum[k].take(m, Wide::load(&xs[static_cast<size_t>(j) * 16 + k * Wide::N]));
+        }
+    };
+    for (; c + 16 <= nrhs; c += 16) {
+        for (int i = 0; i < n; ++i) std::memcpy(&xs[static_cast<size_t>(i) * 16], b + static_cast<size_t>(i) * ldb + c, 16 * sizeof(float));
+        for (int i = 0; i < n; ++i) {
+            float *at = &xs[static_cast<size_t>(i) * 16], *from = &xs[static_cast<size_t>(indx[i]) * 16];
+            Wide sum[R];
+            for (int k = 0; k < R; ++k) sum[k] = Wide::load(from + k * Wide::N);
+            std::memmove(from, at, 16 * sizeof(float));
+            take_all(sum, a + static_cast<size_t>(i) * ld, 0, i);
+            for (int k = 0; k < R; ++k) sum[k].store(at + k * Wide::N);
+        }
+        for (int i = n - 1; i >= 0; --i) {
+            const float* row = a + static_cast<size_t>(i) * ld;
+            float* at = &xs[static_cast<size_t>(i) * 16];
+            Wide sum[R];
+            for (int k = 0; k < R; ++k) sum[k] = Wide::load(at + k * Wide::N);
+            take_all(sum, row, i + 1, n);
+            for (int k = 0; k < R; ++k) sum[k].over(row[i]).store(at + k * Wide::N);
+        }
+        for (int i = 0; i < n; ++i) std::memcpy(b + static_cast<size_t>(i) * ldb + c, &xs[static_cast<size_t>(i) * 16], 16 * sizeof(float));
+    }
+#endif
     std::vector<float> x(n);
-    for (int c = 0; c < nrhs; ++c) {
+    for (; c < nrhs; ++c) {
         for (int i = 0; i < n; ++i) x[i] = b[static_cast<size_t>(i) * ldb + c];
         int ii = -1;
         for (int i = 0; i < n; ++i) {

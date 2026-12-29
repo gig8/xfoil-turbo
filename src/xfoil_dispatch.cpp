@@ -59,9 +59,10 @@ const KernelOps* select_ops_once() {
 
 const KernelOps& get_ops(bool strict) {
     static const KernelOps* ops = select_ops_once();
-    // Strict mode has one copy for every processor, so its results do not depend on the
-    // CPU. It is the base copy: no fused operations, and sums taken in MIT's order.
-    return strict ? *get_ops_base_strict() : *ops;
+    // Strict mode is one source compiled for two widths. Neither fuses operations and both
+    // take sums in MIT's order, so its results do not depend on the CPU.
+    static const KernelOps* exact = ops == get_ops_base() ? get_ops_base_strict() : get_ops_avx2_strict();
+    return strict ? *exact : *ops;
 }
 
 const char* active_isa_name() {

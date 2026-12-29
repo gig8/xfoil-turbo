@@ -33,7 +33,7 @@ inline PolarPoint cli_solve_alpha(SolverState& st, const AirfoilData& af, float 
 #ifdef XFOIL_USE_DISPATCH
     return xfoil::dispatch::get_ops(st.strict).solve_alpha(st, af, a, itmax, nullptr);
 #else
-    if (st.strict) return xfoil::dispatch::get_ops_base_strict()->solve_alpha(st, af, a, itmax, nullptr);
+    if (st.strict) return xfoil::dispatch::strict_ops().solve_alpha(st, af, a, itmax, nullptr);
     return solve_alpha(st, af, a, itmax);
 #endif
 }
@@ -42,7 +42,7 @@ inline PolarPoint cli_solve_cl(SolverState& st, const AirfoilData& af, float cl,
 #ifdef XFOIL_USE_DISPATCH
     return xfoil::dispatch::get_ops(st.strict).solve_cl(st, af, cl, itmax);
 #else
-    if (st.strict) return xfoil::dispatch::get_ops_base_strict()->solve_cl(st, af, cl, itmax);
+    if (st.strict) return xfoil::dispatch::strict_ops().solve_cl(st, af, cl, itmax);
     return solve_cl(st, af, cl, itmax);
 #endif
 }

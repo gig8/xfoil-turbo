@@ -509,6 +509,15 @@ inline unsigned long long strict_fingerprint(const SolverState& st) {
 }
 
 #ifndef XFOIL_DEVICE
+#ifdef XFOIL_COMPUTE_NS
+} // namespace XFOIL_COMPUTE_NS
+#endif
+} // namespace xfoil
+#include "xfoil_solve_strict.hpp"
+namespace xfoil {
+#ifdef XFOIL_COMPUTE_NS
+namespace XFOIL_COMPUTE_NS {
+#endif
 #ifdef XFOIL_STRICT_TRACE // tests only: where strict_iteration leaves its fingerprints
 inline thread_local std::vector<unsigned long long>* strict_trace = nullptr;
 #define XFOIL_TRACE(stage) if (strict_trace) strict_trace->push_back(strict_fingerprint(st))
@@ -537,21 +546,8 @@ inline Strict strict_iteration(SolverState& st) {
         XFOIL_TRACE(1);
 
         float* vm = SolverState::align64(st.vm_raw, static_cast<size_t>(3 * nsys) * ld);
-        const auto& y = st.sys;
-        const float *le0 = um + y.r_le[0] * ld, *le1 = um + y.r_le[1] * ld;
-        const float *te0 = um + y.r_te[0] * ld, *te1 = um + y.r_te[1] * ld;
-        for (int r = 0; r < nsys; ++r) {
-            const float* u2 = um + r * ld;
-            const float* u1 = r ? u2 - ld : u2;
-            float* out = vm + 3 * r * ld;
-            for (int jv = 0; jv < nsys; ++jv) {
-                const float ule[2] = {le0[jv], le1[jv]}, ute[2] = {te0[jv], te1[jv]};
-                float v[3];
-                strict_vm_entry(st, r, jv, ule, ute, u1[jv], u2[jv], v);
-                for (int k = 0; k < 3; ++k) out[k * ld + jv] = v[k];
-            }
-        }
-        blsolv_avx512(nsys, ld, y.r_te[0] + 1, st.isys[1][st.iblte[1] + 1], st.va, st.vb, st.vz, vm, st.vdel,
+        strict_fill(st, um, ld, vm);
+        strict_blsolv(nsys, ld, st.sys.r_te[0], st.isys[1][st.iblte[1] + 1] - 1, st.va + 1, st.vb + 1, st.vz, vm, st.vdel + 1,
                       st.vaccel, st.s[st.n] - st.s[1]);
 
         for (int j = 0; j < nsys; ++j) strict_du_source(st, j, m0[j], m1[j]);

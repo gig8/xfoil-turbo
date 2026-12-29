@@ -29,6 +29,7 @@ const KernelOps* get_ops_avx2();
 const KernelOps* get_ops_base();
 #ifndef XFOIL_STRICT_COPY
 const KernelOps* get_ops_base_strict();
+const KernelOps* get_ops_avx2_strict(); // only where the CPU is chosen at run time
 #endif
 
 // Strict mode's geometry commands, named as in XFOIL. They act on the buffer airfoil.
@@ -59,6 +60,13 @@ const GeomOps& strict_geom();
 
 // Runtime CPUID + OS XSAVE selector (respects optional XFOIL_CPU_ISA=avx512|avx2|base)
 const KernelOps& get_ops(bool strict = false);
+inline const KernelOps& strict_ops() {
+#ifdef XFOIL_USE_DISPATCH
+    return get_ops(true);
+#else
+    return *get_ops_base_strict();
+#endif
+}
 const char* active_isa_name();
 int default_cpu_threads();
 
@@ -115,7 +123,7 @@ inline void prepare_strict(AirfoilData& own) {
 inline AirfoilData strict_airfoil(const AirfoilData& af) {
     AirfoilData own = af;
     prepare_strict(own);
-    get_ops_base_strict()->ensure_airfoil_inviscid(own);
+    strict_ops().ensure_airfoil_inviscid(own);
     return own;
 }
 
@@ -137,7 +145,7 @@ std::vector<std::vector<PolarPoint>> solve_batch_by_mode(
     for (auto& a : own) prepare_strict(a);
     for (int m = 0; m < 2; ++m) {
         if (part[m].empty()) continue;
-        auto r = m ? get_ops_base_strict()->solve_batch_cpu(own, part[m], num_threads, share_wakes)
+        auto r = m ? strict_ops().solve_batch_cpu(own, part[m], num_threads, share_wakes)
                    : original(airfoils, part[m], num_threads, share_wakes);
         for (size_t k = 0; k < r.size(); ++k) results[index[m][k]] = std::move(r[k]);
     }

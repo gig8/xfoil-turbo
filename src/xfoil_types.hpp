@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-// Strict mode is its own copy of the solver (xfoil_kernels_base_strict.cpp), built into
+// Strict mode is its own copy of the solver (xfoil_kernels_base_strict.cpp, and the same for AVX2), built into
 // the same library on every platform. XFOIL_STRICT is 1 only inside that copy, so the
 // original copies hold no strict code and keep their rounding bit for bit.
 #ifdef XFOIL_STRICT_COPY

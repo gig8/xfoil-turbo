@@ -393,9 +393,9 @@ XT_API int32_t xt_solve_polar(void* h, const XtPolarConfig* c_cfg,
             : ops.solve_alpha(*st, *af, values[i], itmax, nullptr);
 #else
         PolarPoint pt = is_cl_sweep
-            ? (cfg.strict ? xfoil::dispatch::get_ops_base_strict()->solve_cl(*st, *af, values[i], itmax)
+            ? (cfg.strict ? xfoil::dispatch::strict_ops().solve_cl(*st, *af, values[i], itmax)
                           : solve_cl(*st, *af, values[i], itmax))
-            : (cfg.strict ? xfoil::dispatch::get_ops_base_strict()->solve_alpha(*st, *af, values[i], itmax, nullptr)
+            : (cfg.strict ? xfoil::dispatch::strict_ops().solve_alpha(*st, *af, values[i], itmax, nullptr)
                           : solve_alpha(*st, *af, values[i], itmax));
 #endif
         if (pt.converged) ++n_conv;
@@ -461,7 +461,7 @@ XT_API int32_t xt_solve_batch(void** af_handles, int32_t n_af,
         }
         res.resize(n_jobs);
         std::vector<std::vector<PolarPoint>> r[2];
-        r[1] = cuda_strict::solve_batch(airfoils, part[1], &st, max_wave_slots, num_threads, root);
+        r[1] = cuda_strict::solve_batch(airfoils, part[1], &st, max_wave_slots, num_threads, root, backend == 2);
         if (!part[0].empty()) {
             cuda::GpuBenchStats s0{};
             r[0] = cuda::solve_batch_gpu(airfoils, part[0], &s0, max_wave_slots, root);

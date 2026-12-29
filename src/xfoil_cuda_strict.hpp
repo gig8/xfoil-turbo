@@ -4,7 +4,12 @@
 // than 256 stations, inviscid points) goes to the strict CPU code, which gives the same bits.
 #include "xfoil_cuda.hpp"
 #include "xfoil_cuda_strict_abi.hpp"
+#include <condition_variable>
+#include <deque>
+#include <functional>
 #include <mutex>
+#include <thread>
+#include <tuple>
 #include <cstddef>
 #include <memory>
 #include <unordered_map>
@@ -206,16 +211,67 @@ inline Wake pack(const WakeCache& w) {
     return g;
 }
 
+// CPU threads that solve sweeps beside the GPU. Both give the same bits, so it does not matter which one takes a sweep.
+class Helpers {
+public:
+    Helpers(int n, std::function<void(int)> job) : work(std::move(job)) {
+        for (int i = 0; i < n; ++i) threads.emplace_back([this] { loop(); });
+    }
+    ~Helpers() { finish(true); }
+    Helpers(const Helpers&) = delete;
+    Helpers& operator=(const Helpers&) = delete;
+    int  size() const { return static_cast<int>(threads.size()); }
+    void add(int job) {
+        { std::lock_guard<std::mutex> l(lock); waiting.push_back(job); }
+        wake.notify_one();
+    }
+    // Sweeps to add now so that no thread runs out before this is asked again.
+    int wanted() {
+        std::lock_guard<std::mutex> l(lock);
+        if (idle) target *= 2;
+        idle = false;
+        return std::max(0, target - static_cast<int>(waiting.size()));
+    }
+    void finish(bool drop = false) {
+        { std::lock_guard<std::mutex> l(lock); if (drop) waiting.clear(); closed = true; }
+        wake.notify_all();
+        for (auto& t : threads) if (t.joinable()) t.join();
+    }
+
+private:
+    void loop() {
+        std::unique_lock<std::mutex> l(lock);
+        for (;;) {
+            if (waiting.empty()) idle = true;
+            wake.wait(l, [this] { return closed || !waiting.empty(); });
+            if (waiting.empty()) return;
+            const int job = waiting.front();
+            waiting.pop_front();
+            l.unlock();
+            work(job);
+            l.lock();
+        }
+    }
+    std::function<void(int)> work;
+    std::mutex lock;
+    std::condition_variable wake;
+    std::deque<int> waiting;
+    std::vector<std::thread> threads;
+    bool closed = false, idle = false;
+    int  target = 32;
+};
+
 struct Trace { // tests only
     int cap = 0; // iterations to keep, see Batch::trace
     std::vector<unsigned long long> marks;
     bool timed = false;
+    int on_cpu = 0; // sweeps that the CPU did beside the GPU
     double stage_ms[5] = {}; // k_begin, k_ue, k_stations, k_solve, k_end
 };
 
 // Run some of the jobs, all of which fit. False when the GPU fails: nothing is returned then.
 inline bool run(CudaRuntime& rt, Module& m, const std::vector<AirfoilData>& airfoils, const std::vector<PolarJob>& jobs,
-                const std::vector<int>& which, int max_slots, int threads, Results& results, cuda::GpuBenchStats& stats,
+                const std::vector<int>& which, int max_slots, int threads, bool share, Results& results, cuda::GpuBenchStats& stats,
                 Trace* trace) {
     using clk = std::chrono::steady_clock;
     const auto ms = [](clk::time_point a, clk::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
@@ -249,13 +305,14 @@ inline bool run(CudaRuntime& rt, Module& m, const std::vector<AirfoilData>& airf
     }
 
     std::vector<Wake> wakes(specs.size());
+    std::vector<WakeCache> caches(share ? specs.size() : 0); // the same wakes, for the CPU threads
     std::vector<size_t> at(specs.size() + 1, 0);
     for (size_t w = 0; w < specs.size(); ++w) {
         const int n = airfoils[specs[w].airfoil].n, all = n + wake_points(n);
         at[w + 1] = at[w] + static_cast<size_t>(all) * pad16(all);
     }
     std::vector<float> dij(at.back());
-    const auto* ops = dispatch::get_ops_base_strict();
+    const auto* ops = &dispatch::strict_ops();
 #ifdef _OPENMP
     #pragma omp parallel for schedule(dynamic) num_threads(threads)
 #endif
@@ -264,8 +321,19 @@ inline bool run(CudaRuntime& rt, Module& m, const std::vector<AirfoilData>& airf
         ops->build_wake_cache(airfoils[specs[w].airfoil], specs[w].alpha_deg * DTOR_F, specs[w].waklen, wc);
         wakes[w] = pack(wc);
         std::copy(wc.dij.begin(), wc.dij.end(), dij.begin() + at[w]);
+        if (share) caches[w] = std::move(wc);
     }
-    (void)threads;
+    std::vector<std::vector<int>> job_wakes(share ? jobs.size() : 0);
+    if (share) for (size_t k = 0; k < which.size(); ++k) {
+        const auto first = wake_of.begin() + gjobs[k].first;
+        job_wakes[which[k]].assign(first, first + gjobs[k].count);
+    }
+    std::vector<char> on_cpu(which.size(), 0);
+    Helpers helpers(share ? std::max(1, threads) : 0, [&](int k) {
+        results[which[k]].clear();
+        ops->solve_cpu_subset(airfoils, jobs, {which[k]}, caches, job_wakes, results, 1);
+    });
+    const auto hand_over = [&](int k) { on_cpu[k] = 1; helpers.add(k); };
     const auto t1 = clk::now();
     stats.cpu_prep_ms += ms(t0, t1);
 
@@ -329,12 +397,35 @@ inline bool run(CudaRuntime& rt, Module& m, const std::vector<AirfoilData>& airf
     serial(m.start);
     std::vector<Slot> now(slots);
     for (;;) {
-        int active = 0;
-        ok = ok && rt.cuMemcpyDtoHAsync_v2(&active, d_count + sizeof(int), sizeof active, rt.stream) == 0
+        int count[2] = {}; // next_job, n_active
+        ok = ok && rt.cuMemcpyDtoHAsync_v2(count, d_count, sizeof count, rt.stream) == 0
                 && rt.cuStreamSynchronize(rt.stream) == 0;
-        if (!ok || active == 0) break;
-        if (active <= n - std::max(8, n / 8)) { // leave out the slots that have finished
+        if (!ok || count[1] == 0) break;
+        int& active = count[1];
+        // The GPU stands still here, so sweeps can change hands: first those that wait, from the end of the list,
+        // then those the GPU has furthest to go with. At the end that leaves it none of the few that take long.
+        int wanted = share ? helpers.wanted() : 0;
+        for (; wanted > 0 && b.n_jobs > count[0]; --wanted) hand_over(--b.n_jobs);
+        const bool take = wanted > 0;
+        if (take || active <= n - std::max(8, n / 8)) { // leave out the slots that have finished
             ok = rt.cuMemcpyDtoHAsync_v2(now.data(), d_slots, slots * sizeof(Slot), rt.stream) == 0 && rt.cuStreamSynchronize(rt.stream) == 0;
+            if (ok && take) {
+                std::vector<int> running;
+                for (int i = 0; i < slots; ++i) if (now[i].active) running.push_back(i);
+                if (active <= helpers.size()) wanted = active;
+                wanted = std::min(wanted, static_cast<int>(running.size()));
+                const auto to_go = [&](int i) { return std::make_tuple(now[i].k - gjobs[now[i].job].count, now[i].iter, i); };
+                std::partial_sort(running.begin(), running.begin() + wanted, running.end(), [&](int x, int y) { return to_go(x) < to_go(y); });
+                for (int i = 0; i < wanted; ++i) {
+                    now[running[i]].active = false;
+                    hand_over(now[running[i]].job);
+                }
+                active -= wanted;
+                ok = rt.cuMemcpyHtoDAsync_v2(d_slots, now.data(), slots * sizeof(Slot), rt.stream) == 0
+                  && rt.cuMemcpyHtoDAsync_v2(d_count + sizeof(int), &active, sizeof active, rt.stream) == 0
+                  && rt.cuStreamSynchronize(rt.stream) == 0;
+                if (!ok || active == 0) break;
+            }
             list.clear();
             for (int i = 0; i < slots; ++i) if (now[i].active) list.push_back(i);
             n = static_cast<int>(list.size());
@@ -356,6 +447,9 @@ inline bool run(CudaRuntime& rt, Module& m, const std::vector<AirfoilData>& airf
     }
     const auto t3 = clk::now();
     stats.gpu_exec_ms += ms(t2, t3);
+    helpers.finish(!ok);
+    if (share) stats.cpu_exec_ms += ms(t1, clk::now());
+    if (trace) trace->on_cpu += static_cast<int>(std::count(on_cpu.begin(), on_cpu.end(), 1));
 
     std::vector<PolarPoint> points(alphas.size());
     ok = ok && rt.cuMemcpyDtoHAsync_v2(points.data(), d_points, points.size() * sizeof(PolarPoint), rt.stream) == 0
@@ -363,14 +457,15 @@ inline bool run(CudaRuntime& rt, Module& m, const std::vector<AirfoilData>& airf
             && rt.cuStreamSynchronize(rt.stream) == 0;
     if (!ok) return false;
     for (size_t k = 0; k < which.size(); ++k)
-        results[which[k]].assign(points.begin() + gjobs[k].first, points.begin() + gjobs[k].first + gjobs[k].count);
-    stats.d2h_ms += ms(t3, clk::now());
+        if (!on_cpu[k]) results[which[k]].assign(points.begin() + gjobs[k].first, points.begin() + gjobs[k].first + gjobs[k].count);
+    stats.d2h_ms += ms(t3, clk::now()); // with the wait for the CPU threads
     ++stats.waves;
     return true;
 }
 
+// With `share` the CPU's threads work beside the GPU. Without it the GPU solves everything that fits on it.
 inline Results solve_batch(const std::vector<AirfoilData>& given, const std::vector<PolarJob>& jobs, cuda::GpuBenchStats* out,
-                           int max_slots, int threads, const std::string& root, Trace* trace = nullptr, std::string* error = nullptr) {
+                           int max_slots, int threads, const std::string& root, bool share = false, Trace* trace = nullptr, std::string* error = nullptr) {
     using clk = std::chrono::steady_clock;
     const auto t0 = clk::now();
     cuda::GpuBenchStats stats{};
@@ -403,7 +498,7 @@ inline Results solve_batch(const std::vector<AirfoilData>& given, const std::vec
     std::vector<int> part;
     size_t bytes = 0;
     const auto flush = [&] {
-        if (!part.empty() && !run(rt, *m, airfoils, jobs, part, max_slots, threads, results, stats, trace)) {
+        if (!part.empty() && !run(rt, *m, airfoils, jobs, part, max_slots, threads, share, results, stats, trace)) {
             if (error) *error = "the GPU stopped";
             cpu.insert(cpu.end(), part.begin(), part.end());
         }
@@ -423,9 +518,9 @@ inline Results solve_batch(const std::vector<AirfoilData>& given, const std::vec
         const auto t = clk::now();
         std::vector<PolarJob> rest;
         for (int j : cpu) rest.push_back(jobs[j]);
-        auto r = dispatch::get_ops_base_strict()->solve_batch_cpu(airfoils, rest, threads, true);
+        auto r = dispatch::strict_ops().solve_batch_cpu(airfoils, rest, threads, true);
         for (size_t k = 0; k < cpu.size(); ++k) results[cpu[k]] = std::move(r[k]);
-        stats.cpu_exec_ms = std::chrono::duration<double, std::milli>(clk::now() - t).count();
+        stats.cpu_exec_ms += std::chrono::duration<double, std::milli>(clk::now() - t).count();
     }
     stats.total_ms = std::chrono::duration<double, std::milli>(clk::now() - t0).count();
     if (out) *out = stats;

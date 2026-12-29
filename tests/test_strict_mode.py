@@ -171,22 +171,39 @@ def test_gpu_gives_the_same_bits():
     order = list(range(len(jobs)))[::-1]
     back, _ = xt.solve_batch(airfoils, [jobs[j] for j in order], backend="gpu")
     again = [back[order.index(j)] for j in range(len(jobs))]
-    for a, b, c in zip(cpu, gpu, again):
+    # And with the CPU's threads beside the GPU
+    shared, stats = xt.solve_batch(airfoils, jobs * 10, backend="hybrid")
+    assert stats.gpu_steps > 0, "the GPU was not used"
+    for a, *others in zip(cpu, gpu, again, *(shared[i:i + len(jobs)] for i in range(0, len(shared), len(jobs)))):
         for name in a.dtype.names:
             nans = a[name].dtype.kind == "f"
-            assert np.array_equal(a[name], b[name], equal_nan=nans), name
-            assert np.array_equal(a[name], c[name], equal_nan=nans), name
+            for b in others:
+                assert np.array_equal(a[name], b[name], equal_nan=nans), name
 
 
 def test_every_processor_path_gives_the_same_bits():
-    code = ("import sys; sys.path.insert(0, sys.argv[1]); import xfoil_turbo as xt; "
-            "print(xt.solve_polar(xt.Airfoil.naca(4412), alphas=[0, 4, 8], "
-            "config=xt.PolarConfig(re=3e5, mode='windows-6.99')).tobytes().hex())")
+    # The original solver runs first and leaves its threads rounding very small numbers to zero.
+    code = """
+import sys; sys.path.insert(0, sys.argv[1]); import xfoil_turbo as xt
+foils = [xt.Airfoil.naca(c) for c in (12, 4412, 23015)]
+def jobs(mode):
+    return [(i, xt.PolarConfig(mode=mode, itmax=30, **kw), [-4.0, 0.0, 4.0, 8.0, 12.0]) for i in range(3)
+            for kw in (dict(re=3e4), dict(re=3e5, mach=0.3), dict(re=5e6, xtr_top=0.2), dict(re=1e5, ncrit=4.0, retyp=2))]
+xt.solve_batch(foils, jobs("original"), backend="cpu")
+print(b"".join(p.tobytes() for p in xt.solve_batch(foils, jobs("windows-6.99"), backend="cpu")[0]).hex())
+"""
     out = {subprocess.run([sys.executable, "-c", code, str(ROOT / "python")], check=True, text=True,
                           capture_output=True, env={**os.environ, "XFOIL_CPU_ISA": isa}).stdout
            for isa in ("base", "avx2")}
     assert len(out) == 1
 
+
+def test_a_wake_is_shared_only_by_equal_angles():
+    foil, config = xt.Airfoil.naca(2412), xt.PolarConfig(re=1e6, mode="windows-6.99")
+    near = [3.0, 3.00004]
+    together, _ = xt.solve_batch([foil], [(0, config, [a]) for a in near], backend="cpu")
+    for a, got in zip(near, together):
+        assert np.array_equal(got, xt.solve_polar(foil, alphas=[a], config=config)), a
 
 if __name__ == "__main__":
     for name, test in list(globals().items()):

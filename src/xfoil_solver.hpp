@@ -607,7 +607,7 @@ solve_batch_cpu(std::vector<AirfoilData>& airfoils,
     #pragma omp parallel num_threads(nt)
 #endif
     {
-#if defined(__SSE__) && defined(__SSE3__)
+#if defined(__SSE__) && defined(__SSE3__) && !XFOIL_STRICT
         _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
         _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
 #endif
@@ -646,7 +646,7 @@ inline void solve_cpu_subset(const std::vector<AirfoilData>& airfoils,
     #pragma omp parallel num_threads(nt)
 #endif
     {
-#if defined(__SSE__) && defined(__SSE3__)
+#if defined(__SSE__) && defined(__SSE3__) && !XFOIL_STRICT
         _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
         _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
 #endif
@@ -659,8 +659,11 @@ inline void solve_cpu_subset(const std::vector<AirfoilData>& airfoils,
             init_solver_state(*st, af, job.cfg);
             auto& out = results[oj];
             out.reserve(job.alphas_deg.size());
+            StrictSweep sweep(job.cfg, job.alphas_deg.size() > 1);
             for (size_t k = 0; k < job.alphas_deg.size(); ++k) {
-                out.push_back(solve_alpha(*st, af, job.alphas_deg[k], job.cfg.itmax, &wake_pool[job_wake_ids[oj][k]]));
+                if (sweep.stopped()) { out.push_back(StrictSweep::not_run(job.alphas_deg[k])); continue; }
+                out.push_back(solve_alpha(*st, af, job.alphas_deg[k], sweep.itmax(job.cfg.itmax), &wake_pool[job_wake_ids[oj][k]]));
+                sweep.add(out.back());
             }
         }
     }
