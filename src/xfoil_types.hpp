@@ -21,7 +21,9 @@ namespace xfoil {
 
 // Where log, exp, pow, sin, cos, tanh, log10 and atan2 come from. Strict mode has its own copy,
 // so that the last digit does not depend on the system's library or on the processor.
-#if XFOIL_STRICT
+#if XFOIL_STRICT && defined(XFOIL_COMPUTE_NS)
+namespace fm = XFOIL_COMPUTE_NS::xm;
+#elif XFOIL_STRICT
 namespace fm = xm;
 #else
 namespace fm = std;

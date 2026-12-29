@@ -486,12 +486,14 @@ inline void strict_end(SolverState& st) {
 }
 
 // A fingerprint of everything that later stages read, for the tests. All NaNs count as one, and both zeros.
-inline unsigned long long strict_fingerprint(const SolverState& st) {
+// Stage 1 is the end of strict_stations and stage 2 of the solution. The solver uses VA and VB up, so they count only
+// before it, and VDEL only until UPDATE has read it. UPDATE sets RMSBL and RLX, which nothing reads before that.
+inline unsigned long long strict_fingerprint(const SolverState& st, int stage) {
     unsigned long long h = 1469598103934665603ull;
     const auto whole = [&h](int v) { h = (h ^ static_cast<unsigned>(v)) * 1099511628211ull; };
     const auto add = [&whole](float v) { whole(v != v ? 0x7fc00000 : v == 0.0f ? 0 : static_cast<int>(xm::bits(v))); };
-    const float one[] = {st.alfa, st.cl, st.cm, st.cd, st.cdf, st.minf, st.reinf, st.sst, st.sst_go, st.sst_gp, st.rmsbl,
-                         st.rlx, st.cl_alf, st.xoctr[0], st.xoctr[1], st.tklam, layer(st).reybl};
+    const float one[] = {st.alfa, st.cl, st.cm, st.cd, st.cdf, st.minf, st.reinf, st.sst, st.sst_go, st.sst_gp, stage == 3 ? st.rmsbl : 0.0f,
+                         stage == 3 ? st.rlx : 0.0f, st.cl_alf, st.xoctr[0], st.xoctr[1], st.tklam, layer(st).reybl};
     for (float v : one) add(v);
     whole(st.ist); whole(st.nsys); whole(st.lvconv); whole(st.lblini);
     for (int is = 0; is < 2; ++is) {
@@ -501,10 +503,13 @@ inline unsigned long long strict_fingerprint(const SolverState& st) {
             add(st.thet[is][ibl]); add(st.dstr[is][ibl]); add(st.ctau[is][ibl]); add(st.mass[is][ibl]);
         }
     }
-    for (int iv = 1; iv <= st.nsys && iv <= IZX; ++iv) {
-        for (int k = 0; k < 3; ++k)
-            for (int l = 0; l < 2; ++l) { add(st.va[iv][k][l]); add(st.vb[iv][k][l]); add(st.vdel[iv][k][l]); }
-    }
+    if (stage == 1 || stage == 2)
+        for (int iv = 1; iv <= st.nsys && iv <= IZX; ++iv)
+            for (int k = 0; k < 3; ++k)
+                for (int l = 0; l < 2; ++l) {
+                    add(st.vdel[iv][k][l]);
+                    if (stage == 1) { add(st.va[iv][k][l]); add(st.vb[iv][k][l]); }
+                }
     return h;
 }
 
@@ -520,7 +525,7 @@ namespace XFOIL_COMPUTE_NS {
 #endif
 #ifdef XFOIL_STRICT_TRACE // tests only: where strict_iteration leaves its fingerprints
 inline thread_local std::vector<unsigned long long>* strict_trace = nullptr;
-#define XFOIL_TRACE(stage) if (strict_trace) strict_trace->push_back(strict_fingerprint(st))
+#define XFOIL_TRACE(stage) if (strict_trace) strict_trace->push_back(strict_fingerprint(st, stage))
 #else
 #define XFOIL_TRACE(stage)
 #endif

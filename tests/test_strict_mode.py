@@ -205,6 +205,20 @@ def test_a_wake_is_shared_only_by_equal_angles():
     for a, got in zip(near, together):
         assert np.array_equal(got, xt.solve_polar(foil, alphas=[a], config=config)), a
 
+
+def test_jobs_in_a_batch_do_not_touch_each_other():
+    foil = xt.Airfoil.naca(2412)
+    def config(**kw):
+        return xt.PolarConfig(re=1e6, mode="windows-6.99", **kw)
+    # Two wake lengths that differ in the fourth place, and an inviscid job after viscous ones on the same thread
+    configs = [config(waklen=1.0), config(waklen=1.0002), config(viscous=False), config(itmax=0), config()]
+    for backend in ("cpu", "gpu", "hybrid"):
+        together, _ = xt.solve_batch([foil], [(0, c, [3.0]) for c in configs], backend=backend, num_threads=1)
+        for c, got in zip(configs, together):
+            alone, _ = xt.solve_batch([foil], [(0, c, [3.0])], backend="cpu")
+            for name in got.dtype.names:
+                assert np.array_equal(got[name], alone[0][name], equal_nan=got[name].dtype.kind == "f"), (backend, name, c)
+
 if __name__ == "__main__":
     for name, test in list(globals().items()):
         if name.startswith("test_"):

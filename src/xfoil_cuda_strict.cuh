@@ -13,6 +13,7 @@
 
 // The large functions stay calls. Copied into every place that uses them, they take many minutes to compile.
 namespace xfoil {
+namespace XFOIL_COMPUTE_NS {
 namespace xm {
 __device__ __host__ __noinline__ float log(float x);
 __device__ __host__ __noinline__ float exp(float x);
@@ -23,7 +24,6 @@ __device__ __host__ __noinline__ float sin(float x);
 __device__ __host__ __noinline__ float cos(float x);
 __device__ __host__ __noinline__ float atan2(float y, float x);
 } // namespace xm
-namespace XFOIL_COMPUTE_NS {
 __device__ __noinline__ void axset(float hk1, float t1, float rt1, float a1, float hk2, float t2, float rt2, float a2,
                                    float acrit, int idamp, bool strict, float& ax, float& ax_hk1, float& ax_t1, float& ax_rt1,
                                    float& ax_a1, float& ax_hk2, float& ax_t2, float& ax_rt2, float& ax_a2);
@@ -55,7 +55,7 @@ __device__ __noinline__ void cpcalc(int n, const float* q, float qinf, float min
 __device__ __noinline__ void qiset(SolverState& st);
 __device__ __noinline__ void stfind(SolverState& st);
 __device__ __noinline__ void specal(SolverState& st);
-__device__ __noinline__ unsigned long long strict_fingerprint(const SolverState& st);
+__device__ __noinline__ unsigned long long strict_fingerprint(const SolverState& st, int stage);
 } // namespace XFOIL_COMPUTE_NS
 } // namespace xfoil
 #include "xfoil_solver.hpp"
@@ -147,7 +147,7 @@ __device__ void fingerprint(const Batch& b, const Slot& s, const SolverState& st
     if (!b.trace) return;
     const int at = b.jobs[s.job].first + s.k;
     if (s.iter >= b.trace_cap) return;
-    b.trace[(static_cast<long long>(at) * b.trace_cap + s.iter) * 4 + stage] = strict_fingerprint(st);
+    b.trace[(static_cast<long long>(at) * b.trace_cap + s.iter) * 4 + stage] = strict_fingerprint(st, stage);
 }
 
 extern "C" __global__ void k_info(int* out) {
@@ -237,24 +237,32 @@ extern "C" __global__ void k_stations(Batch b, const int* list, int n) {
 
 // VM, BLSOLV and the sums of UPDATE. The two right-hand sides are carried as two more columns of VM: XFOIL
 // does the same operations on them. Thread c owns columns c and c + 256, then row c in the back substitution.
+//
+// As on the CPU, a group of pivots is worked out first, in the block's shared memory, and then taken off the later rows
+// together. Each number still meets the pivots in XFOIL's order, but VM is read and written once for a whole group.
 extern "C" __global__ void k_solve(Batch b, const int* list) {
     const int slot = list[blockIdx.x];
     SolverState& st = state(b, slot);
     if (!ready(b.slots[slot]) || !strict_has_system(st)) return;
-    constexpr int T = MAX_ROWS;
+    constexpr int T = MAX_ROWS, G = 8; // pivots in a group
     const int n = st.nsys, nc = n + 2, ld = b.ld, tid = threadIdx.x;
-    float* const A = b.vm + slot * b.vm_floats;
+    float* const A = b.vm + blockIdx.x * b.vm_floats;
     const float* const va = &st.va[1][0][0];
     const float* const vb = &st.vb[1][0][0];
-    const int ivte1 = st.isys[0][st.iblte[0]], ivz = st.isys[1][st.iblte[1] + 1];
+    const int ivte1 = st.isys[0][st.iblte[0]] - 1, ivz = st.isys[1][st.iblte[1] + 1] - 1; // from 0
     const float slen = st.s[st.n] - st.s[1];
     const float vacc[3] = {st.vaccel, st.vaccel * 2.0f / slen, st.vaccel * 2.0f / slen};
 
-    __shared__ float p[3][T + 2]; // the three finished rows of the current pivot station
-    __shared__ float t[T][3];     // the multipliers VM(K,IV,KV) as they stand now
+    // P: row 3 of each pivot station of the group. W: the rows being worked on: the group, the station after it, and
+    // the first wake station when the group holds the upper trailing edge. t, in the same place: the multipliers.
+    __shared__ float P[G][T + 2];
+    __shared__ float work[3 * (G + 2)][T + 2];
     __shared__ float x[T][2];     // VDEL(3,*,IV) in the back substitution
     __shared__ short pan[T];
     __shared__ float vti[T];
+    float (*const W)[T + 2] = work;
+    float (*const t)[G] = reinterpret_cast<float (*)[G]>(&work[0][0]);
+    static_assert(3 * T * G <= 3 * (G + 2) * (T + 2), "the multipliers fit in W");
 
     if (tid < n) rows_of(st, tid, pan, vti);
     __syncthreads();
@@ -271,78 +279,126 @@ extern "C" __global__ void k_solve(Batch b, const int* list) {
             u1 = u2;
         }
     }
+    #pragma unroll 1
     for (int c = tid; c < nc; c += T) if (c >= n)
         for (int r = 0; r < n; ++r)
             for (int k = 0; k < 3; ++k) A[(3 * r + k) * ld + c] = st.vdel[r + 1][k][c - n];
     __syncthreads();
 
-    for (int iv = 0; iv < n; ++iv) {
-        // Every thread works out the 2x2 part for itself
-        const float* a = va + 6 * iv;
-        const float piv0 = 1.0f / a[0];
-        const float a01 = a[1] * piv0;
-        const float f1 = a[2], f2 = a[4];
-        const float a11 = a[3] - f1 * a01, a21 = a[5] - f2 * a01;
-        const float piv1 = 1.0f / a11;
-        float* const R = A + 3 * iv * ld;
-        for (int c = tid; c < nc; c += T) if (c >= iv) {
-            const float r0 = R[c] * piv0;
-            float r1 = R[ld + c] - f1 * r0;
-            float r2 = R[2 * ld + c] - f2 * r0;
-            r1 = r1 * piv1;
-            r2 = r2 - a21 * r1;
-            p[0][c] = r0; p[1][c] = r1; p[2][c] = r2;
-        }
-        __syncthreads(); // hand-over: column iv of p
-        const float piv2 = 1.0f / p[2][iv], v0 = p[0][iv], v1 = p[1][iv];
-        for (int c = tid; c < nc; c += T) if (c >= iv) {
-            if (c > iv) { // others may still read column iv
-                const float r2 = p[2][c] * piv2;
-                float r0 = p[0][c] - v0 * r2;
-                const float r1 = p[1][c] - v1 * r2;
-                r0 = r0 - a01 * r1;
-                p[0][c] = r0; p[1][c] = r1; p[2][c] = r2;
+    #pragma unroll 1
+    for (int first = 0; first < n; first += G) {
+        const int last = min(n, first + G) - 1, near = min(last + 1, n - 1);
+        const bool te_here = ivte1 >= first && ivte1 <= last, far_z = te_here && ivz > near;
+        const int rows = near - first + 1 + far_z; // stations in W
+        const auto station = [&](int i) { return i <= near - first ? first + i : ivz; };
+        #pragma unroll 1
+        for (int c = tid; c < nc; c += T) if (c >= first)
+            #pragma unroll 1
+            for (int i = 0; i < rows; ++i)
+                for (int k = 0; k < 3; ++k) W[3 * i + k][c] = A[(3 * station(i) + k) * ld + c];
+        __syncthreads();
+        #pragma unroll 1
+        for (int iv = first; iv <= last; ++iv) {
+            const int i = iv - first;
+            // Every thread works out the 2x2 part for itself
+            const float* a = va + 6 * iv;
+            const float piv0 = 1.0f / a[0];
+            const float a01 = a[1] * piv0;
+            const float f1 = a[2], f2 = a[4];
+            const float a11 = a[3] - f1 * a01, a21 = a[5] - f2 * a01;
+            const float piv1 = 1.0f / a11;
+            float (*const R)[T + 2] = W + 3 * i;
+            #pragma unroll 1
+            for (int c = tid; c < nc; c += T) if (c >= iv) {
+                const float r0 = R[0][c] * piv0;
+                float r1 = R[1][c] - f1 * r0;
+                float r2 = R[2][c] - f2 * r0;
+                r1 = r1 * piv1;
+                r2 = r2 - a21 * r1;
+                R[0][c] = r0; R[1][c] = r1; R[2][c] = r2;
             }
-            R[c] = p[0][c]; R[ld + c] = p[1][c]; R[2 * ld + c] = p[2][c];
-        }
-        if (iv == n - 1) break;
-        for (int q = tid; q < 3 * n; q += T) if (q >= 3 * (iv + 1)) t[q / 3][q % 3] = A[q * ld + iv];
-        __syncthreads(); // hand-over: t
-        for (int c = tid; c < nc; c += T) if (c > iv) {
-            const float s0 = p[0][c], s1 = p[1][c], s2 = p[2][c];
-            float* q = A + 3 * (iv + 1) * ld + c;
-            const float* v = vb + 6 * (iv + 1);
-            for (int k = 0; k < 3; ++k)
-                q[k * ld] = q[k * ld] - (v[2 * k] * s0 + v[2 * k + 1] * s1 + t[iv + 1][k] * s2);
-            if (iv + 1 == ivte1) {
-                float* z = A + 3 * (ivz - 1) * ld + c;
-                for (int k = 0; k < 3; ++k) z[k * ld] = z[k * ld] - (st.vz[k][0] * s0 + st.vz[k][1] * s1);
-            }
-            for (int r = iv + 2; r < n; ++r) {
-                float* w = A + 3 * r * ld + c;
+            __syncthreads(); // hand-over: column iv of W
+            const float piv2 = 1.0f / R[2][iv], v0 = R[0][iv], v1 = R[1][iv];
+            float m[3 * (G + 2)]; // column iv below: the multipliers
+            #pragma unroll 1
+            for (int q = 3 * (i + 1); q < 3 * rows; ++q) m[q] = W[q][iv];
+            #pragma unroll 1
+            for (int c = tid; c < nc; c += T) if (c > iv) {
+                const float s2 = R[2][c] * piv2;
+                float s0 = R[0][c] - v0 * s2;
+                const float s1 = R[1][c] - v1 * s2;
+                s0 = s0 - a01 * s1;
+                R[0][c] = s0; R[1][c] = s1; R[2][c] = s2; P[i][c] = s2;
+                if (iv == n - 1) continue;
+                const float* v = vb + 6 * (iv + 1);
                 for (int k = 0; k < 3; ++k) {
-                    const float m = t[r][k];
-                    if (std::fabs(m) > vacc[k]) w[k * ld] = w[k * ld] - m * s2;
+                    float& w = R[3 + k][c];
+                    w = w - (v[2 * k] * s0 + v[2 * k + 1] * s1 + m[3 * (i + 1) + k] * s2);
                 }
+                if (iv == ivte1) {
+                    const int z = far_z ? rows - 1 : ivz - first;
+                    for (int k = 0; k < 3; ++k) W[3 * z + k][c] = W[3 * z + k][c] - (st.vz[k][0] * s0 + st.vz[k][1] * s1);
+                }
+                #pragma unroll 1
+                for (int q = 3 * (i + 2); q < 3 * rows; ++q)
+                    if (std::fabs(m[q]) > vacc[q % 3]) W[q][c] = W[q][c] - m[q] * s2;
+            }
+            __syncthreads();
+        }
+        #pragma unroll 1
+        for (int c = tid; c < nc; c += T) if (c > first)
+            #pragma unroll 1
+            for (int i = 0; i < rows; ++i)
+                for (int k = 0; k < 3; ++k) A[(3 * station(i) + k) * ld + c] = W[3 * i + k][c];
+        __syncthreads(); // W is free, and t takes its place
+        if (near == n - 1) continue;
+
+        const int from = 3 * (near + 1), to = 3 * n;
+        #pragma unroll 1
+        for (int q = from + tid; q < to; q += T) {
+            float s[G];
+            for (int p = 0; p < G; ++p) s[p] = A[q * ld + first + p];
+            const bool out = far_z && q / 3 == ivz; // done above
+            for (int p = 0; p < G; ++p) {
+                const float m = s[p];
+                const bool on = !out && std::fabs(m) > vacc[q % 3];
+                t[q][p] = on ? m : 0.0f;
+                if (on) for (int c = p + 1; c < G; ++c) s[c] = s[c] - m * P[p][first + c];
             }
         }
-        __syncthreads(); // p and t are free again
+        __syncthreads(); // hand-over: t
+        #pragma unroll 1
+        for (int c = tid; c < nc; c += T) if (c > last) {
+            float e[G];
+            for (int p = 0; p < G; ++p) e[p] = P[p][c];
+            #pragma unroll 1
+            for (int q = from; q < to; ++q) {
+                bool any = false;
+                for (int p = 0; p < G; ++p) any |= t[q][p] != 0.0f; // a NaN counts
+                if (!any) continue;
+                float w = A[q * ld + c];
+                for (int p = 0; p < G; ++p) if (t[q][p] != 0.0f) w = w - t[q][p] * e[p];
+                A[q * ld + c] = w;
+            }
+        }
+        __syncthreads(); // P and t are free again
     }
     __syncthreads();
 
     const int r = tid;
     float y[3][2] = {};
-    const float* const W = A + 3 * r * ld;
+    const float* const row = A + 3 * r * ld;
     if (r < n) {
-        for (int k = 0; k < 3; ++k) for (int l = 0; l < 2; ++l) y[k][l] = W[k * ld + n + l];
+        for (int k = 0; k < 3; ++k) for (int l = 0; l < 2; ++l) y[k][l] = row[k * ld + n + l];
         if (r == n - 1) { x[r][0] = y[2][0]; x[r][1] = y[2][1]; }
     }
+    #pragma unroll 1
     for (int iv = n - 1; iv >= 1; --iv) {
         __syncthreads(); // hand-over: x[iv]
         if (r < iv) {
             const float t0 = x[iv][0], t1 = x[iv][1];
             for (int k = 0; k < 3; ++k) {
-                const float m = W[k * ld + iv];
+                const float m = row[k * ld + iv];
                 y[k][0] = y[k][0] - m * t0;
                 y[k][1] = y[k][1] - m * t1;
             }
@@ -354,8 +410,8 @@ extern "C" __global__ void k_solve(Batch b, const int* list) {
     __syncthreads();
 
     // UPDATE's sums
-    float* const m0 = p[0];
-    float* const m1 = p[1];
+    float* const m0 = P[0];
+    float* const m1 = P[1];
     if (r < n) strict_du_source(st, r, m0[r], m1[r]);
     __syncthreads();
     if (r < n) strict_du_row(st, r, um, m0, m1);

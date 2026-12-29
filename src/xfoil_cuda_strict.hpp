@@ -185,6 +185,12 @@ struct Memory {
     }
 };
 
+constexpr int MATRICES = 1024;
+#ifndef XFOIL_MAX_SLOTS
+#define XFOIL_MAX_SLOTS 65536
+#endif
+constexpr int MAX_SLOTS = XFOIL_MAX_SLOTS; // sweeps in progress at once, if there is memory for them
+
 inline int wake_points(int n) { return std::min(n / 8 + 2, 36); }
 
 inline bool fits(const AirfoilData& af, const PolarConfig& cfg) {
@@ -225,11 +231,15 @@ public:
         { std::lock_guard<std::mutex> l(lock); waiting.push_back(job); }
         wake.notify_one();
     }
-    // Sweeps to add now so that no thread runs out before this is asked again.
+    // Sweeps to add now so that no thread runs out before this is asked again: somewhat more than were done since the
+    // last time, and no more than that, since the GPU waits at the end for those that are still in the queue.
     int wanted() {
         std::lock_guard<std::mutex> l(lock);
-        if (idle) target *= 2;
+        const int least = 2 * size();
+        target = idle ? 2 * std::max(target, done) : done + done / 4;
+        target = std::max(target, least);
         idle = false;
+        done = 0;
         return std::max(0, target - static_cast<int>(waiting.size()));
     }
     void finish(bool drop = false) {
@@ -250,6 +260,7 @@ private:
             l.unlock();
             work(job);
             l.lock();
+            ++done;
         }
     }
     std::function<void(int)> work;
@@ -258,7 +269,7 @@ private:
     std::deque<int> waiting;
     std::vector<std::thread> threads;
     bool closed = false, idle = false;
-    int  target = 32;
+    int  target = 32, done = 0;
 };
 
 struct Trace { // tests only
@@ -365,15 +376,17 @@ inline bool run(CudaRuntime& rt, Module& m, const std::vector<AirfoilData>& airf
     // As many sweeps at once as there is free memory for, leaving some for the stacks and for others on this GPU.
     size_t free_bytes = 0, total = 0;
     m.mem_info(&free_bytes, &total);
-    const size_t each = m.state_bytes + b.vm_floats * sizeof(float) + sizeof(Slot);
-    const size_t spare = std::min<size_t>(free_bytes, size_t{1536} << 20);
-    int slots = static_cast<int>(std::min<size_t>((free_bytes - spare) / each, max_slots > 0 ? max_slots : 4096));
+    // A sweep needs its matrix only while it is being solved, so a thousand matrices serve them all.
+    const size_t each = m.state_bytes + sizeof(Slot) + sizeof(int), matrix = b.vm_floats * sizeof(float);
+    const int matrices = std::min(b.n_jobs, MATRICES);
+    const size_t spare = std::min<size_t>(free_bytes, (size_t{1536} << 20) + matrices * matrix);
+    int slots = static_cast<int>(std::min<size_t>((free_bytes - spare) / each, max_slots > 0 ? max_slots : MAX_SLOTS));
     slots = std::min(slots, b.n_jobs);
     if (slots < 1) return false;
     const CUdeviceptr d_slots = mem.get(slots * sizeof(Slot));
     b.slots  = ptr(b.slots, d_slots);
     b.states = ptr(b.states, mem.get(slots * m.state_bytes));
-    b.vm     = ptr(b.vm, mem.get(slots * b.vm_floats * sizeof(float)));
+    b.vm     = ptr(b.vm, mem.get(matrices * matrix));
     std::vector<int> list(slots);
     for (int i = 0; i < slots; ++i) list[i] = i;
     const CUdeviceptr d_list = mem.send(list);
@@ -390,9 +403,12 @@ inline bool run(CudaRuntime& rt, Module& m, const std::vector<AirfoilData>& airf
         void* args[] = {&b, const_cast<CUdeviceptr*>(&d_list), &n};
         ok = ok && rt.cuLaunchKernel(f, (n + 4 * LANES - 1) / (4 * LANES), 1, 1, 128, 1, 1, 0, rt.stream, args, nullptr) == 0;
     };
-    const auto wide = [&](CUfunction f) { // one block a sweep
-        void* args[] = {&b, const_cast<CUdeviceptr*>(&d_list)};
-        ok = ok && rt.cuLaunchKernel(f, n, 1, 1, MAX_ROWS, 1, 1, 0, rt.stream, args, nullptr) == 0;
+    const auto wide = [&](CUfunction f, int most) { // one block a sweep, so many at a time
+        for (int i = 0; i < n; i += most) {
+            CUdeviceptr part = d_list + i * sizeof(int);
+            void* args[] = {&b, &part};
+            ok = ok && rt.cuLaunchKernel(f, std::min(most, n - i), 1, 1, MAX_ROWS, 1, 1, 0, rt.stream, args, nullptr) == 0;
+        }
     };
     serial(m.start);
     std::vector<Slot> now(slots);
@@ -434,9 +450,9 @@ inline bool run(CudaRuntime& rt, Module& m, const std::vector<AirfoilData>& airf
         for (int k = 0; k < 5; ++k) {
             const auto before = clk::now();
             if (k == 0) serial(m.begin);
-            else if (k == 1) wide(m.ue);
+            else if (k == 1) wide(m.ue, n);
             else if (k == 2) serial(m.stations);
-            else if (k == 3) wide(m.solve);
+            else if (k == 3) wide(m.solve, matrices);
             else serial(m.end);
             if (trace && trace->timed) {
                 rt.cuStreamSynchronize(rt.stream);

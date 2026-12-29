@@ -97,7 +97,8 @@ endif()
 
 # Strict mode: one source for every processor and compiler. Each operation is rounded on its
 # own, as in XFOIL's default x86-64 build, so no fused multiply-add. Where the CPU is chosen
-# at run time it is also compiled for AVX2, which changes the speed and not the results.
+# at run time it is also compiled for AVX2, which changes the speed and not the results: there the
+# fused operations that the math functions ask for are single instructions.
 function(_xfoil_strict_copy tgt src)
     add_library(${tgt} OBJECT ${src})
     target_include_directories(${tgt} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -116,7 +117,7 @@ function(_xfoil_strict_copy tgt src)
 endfunction()
 if(_XFOIL_CAN_DISPATCH)
     _xfoil_strict_copy(xfoil_k_strict src/xfoil_kernels_base_strict.cpp -march=x86-64 -mno-avx -mno-avx2 -mno-fma)
-    _xfoil_strict_copy(xfoil_k_strict_avx2 src/xfoil_kernels_avx2_strict.cpp -fvisibility=hidden -fvisibility-inlines-hidden -march=x86-64 -mavx2 -mno-fma ${_MINGW_UNALIGNED_FLAG})
+    _xfoil_strict_copy(xfoil_k_strict_avx2 src/xfoil_kernels_avx2_strict.cpp -fvisibility=hidden -fvisibility-inlines-hidden -march=x86-64 -mavx2 -mfma ${_MINGW_UNALIGNED_FLAG})
     list(APPEND XFOIL_CORE_OBJECTS $<TARGET_OBJECTS:xfoil_k_strict> $<TARGET_OBJECTS:xfoil_k_strict_avx2>) # the baseline first, as above
 else()
     _xfoil_strict_copy(xfoil_k_strict src/xfoil_kernels_base_strict.cpp)

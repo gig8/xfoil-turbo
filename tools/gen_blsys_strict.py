@@ -254,6 +254,21 @@ class Writer:
         return "\n".join(head + out + ["}", ""])
 
 
+def once(text):
+    """XBLSYS works two things out twice with the same arguments. The second time, take the first result."""
+    def swap(old, new):
+        nonlocal text
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    power = "fm::pow(tr2, -1.0f / b.gm1bl)"
+    swap(f"    s2.r = b.rstbl * {power};\n", f"    const float tr2_power = {power};\n    s2.r = b.rstbl * tr2_power;\n")
+    swap(f"b.rstbl_ms * {power}", "b.rstbl_ms * tr2_power")
+    first = "        cft(s2.hk, s2.rt, s2.m, p.cffac, s2.cf, cf2_hk2, cf2_rt2, cf2_m2);\n"
+    swap(first, first + "        cf2t = s2.cf; cf2t_hk2 = cf2_hk2; cf2t_rt2 = cf2_rt2; cf2t_m2 = cf2_m2;\n")
+    swap("        cft(s2.hk, s2.rt, s2.m, p.cffac, cf2t, cf2t_hk2, cf2t_rt2, cf2t_m2);\n", "")
+    return text
+
+
 def main():
     src = sys.argv[1]
     here = os.path.dirname(os.path.abspath(__file__))
@@ -278,7 +293,7 @@ def main():
           "// Strict mode only. Included inside the strict copy's namespace by xfoil_bl.hpp.\n\n"
           "inline float sq(float x) { return x * x; }\ninline float cube(float x) { return x * x * x; }\n")
     w = Writer(names)
-    print("\n".join(w.routine(r, body[r]) for r in ROUTINES), end="")
+    print(once("\n".join(w.routine(r, body[r]) for r in ROUTINES)), end="")
 
 
 main()

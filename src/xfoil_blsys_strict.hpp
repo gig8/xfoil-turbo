@@ -75,9 +75,10 @@ inline void blkin(BLContext& b) {
     tr2 = 1.0f + 0.5f * b.gm1bl * s2.m;
     s2.m_u = 2.0f * s2.m * tr2 / s2.u;
     s2.m_ms = s2.u * s2.u * tr2 / (b.gm1bl * (1.0f - 0.5f * s2.u * s2.u * b.hstinv)) * b.hstinv_ms;
-    s2.r = b.rstbl * fm::pow(tr2, -1.0f / b.gm1bl);
+    const float tr2_power = fm::pow(tr2, -1.0f / b.gm1bl);
+    s2.r = b.rstbl * tr2_power;
     s2.r_u = -s2.r / tr2 * 0.5f * s2.m_u;
-    s2.r_ms = -s2.r / tr2 * 0.5f * s2.m_ms + b.rstbl_ms * fm::pow(tr2, -1.0f / b.gm1bl);
+    s2.r_ms = -s2.r / tr2 * 0.5f * s2.m_ms + b.rstbl_ms * tr2_power;
     s2.h = s2.d / s2.t;
     s2.h_d = 1.0f / s2.t;
     s2.h_t = -s2.h / s2.t;
@@ -196,6 +197,7 @@ inline void blvar(BLContext& b, int ityp) {
         cfl(s2.hk, s2.rt, s2.m, s2.cf, cf2_hk2, cf2_rt2, cf2_m2);
     } else {
         cft(s2.hk, s2.rt, s2.m, p.cffac, s2.cf, cf2_hk2, cf2_rt2, cf2_m2);
+        cf2t = s2.cf; cf2t_hk2 = cf2_hk2; cf2t_rt2 = cf2_rt2; cf2t_m2 = cf2_m2;
         cfl(s2.hk, s2.rt, s2.m, cf2l, cf2l_hk2, cf2l_rt2, cf2l_m2);
         if (cf2l > s2.cf) {
             s2.cf = cf2l;
@@ -218,7 +220,6 @@ inline void blvar(BLContext& b, int ityp) {
         s2.di_ms = di2_hk2 * s2.hk_ms + di2_rt2 * s2.rt_ms;
         s2.di_re = di2_rt2 * s2.rt_re;
     } else if (ityp == 2) {
-        cft(s2.hk, s2.rt, s2.m, p.cffac, cf2t, cf2t_hk2, cf2t_rt2, cf2t_m2);
         cf2t_u2 = cf2t_hk2 * s2.hk_u + cf2t_rt2 * s2.rt_u + cf2t_m2 * s2.m_u;
         cf2t_t2 = cf2t_hk2 * s2.hk_t + cf2t_rt2 * s2.rt_t;
         cf2t_d2 = cf2t_hk2 * s2.hk_d;

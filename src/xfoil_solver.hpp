@@ -63,6 +63,9 @@ inline void init_solver_state(SolverState& st, const Airfoil& af, const PolarCon
     st.awake = -999.0f; st.avisc = -999.0f; st.mvisc = -999.0f;
     st.xoctr[0] = 1.0f; st.xoctr[1] = 1.0f;
     layer(st).par.reset();
+#if XFOIL_STRICT // the state may have served another job, and these are reported even when nothing sets them
+    st.cd = st.cdf = st.rmsbl = 0.0f;
+#endif
 
     mrcl(st, 1.0f, st.minf_cl, st.reinf_cl);
     comset(st);
@@ -575,7 +578,11 @@ solve_batch_cpu(std::vector<AirfoilData>& airfoils,
         for (int j = 0; j < n_jobs; ++j) {
             const auto& job = jobs[j];
             job_wake_ids[j].resize(job.alphas_deg.size(), -1);
+#if XFOIL_STRICT // two wakes that differ at all are two wakes
+            int wk = static_cast<int>(xm::bits(job.cfg.waklen));
+#else
             int wk = static_cast<int>(std::lround(job.cfg.waklen * 1000.0f));
+#endif
             for (size_t k = 0; k < job.alphas_deg.size(); ++k) {
                 int ak = static_cast<int>(std::lround(job.alphas_deg[k] * 10000.0f));
                 WakeKey key{job.airfoil_idx, ak, wk};

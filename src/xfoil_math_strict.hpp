@@ -17,6 +17,9 @@
 #endif
 
 namespace xfoil {
+#ifdef XFOIL_COMPUTE_NS // a copy for each kind of processor, so that fma() is an instruction where there is one
+namespace XFOIL_COMPUTE_NS {
+#endif
 namespace xm {
 
 XM_FN uint32_t bits(float x) { uint32_t u; memcpy(&u, &x, 4); return u; }
@@ -367,4 +370,7 @@ XM_FN float atan2(float y, float x) {
 }
 
 } // namespace xm
+#ifdef XFOIL_COMPUTE_NS
+} // namespace XFOIL_COMPUTE_NS
+#endif
 } // namespace xfoil
