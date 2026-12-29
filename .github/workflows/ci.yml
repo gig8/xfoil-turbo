@@ -2,7 +2,7 @@ name: Native and Python verification
 
 on:
   push:
-    branches: [main]
+    branches: [test/xfoil-mode]
   pull_request:
   workflow_dispatch:
 
