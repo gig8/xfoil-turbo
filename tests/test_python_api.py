@@ -17,7 +17,7 @@ def test_gpu_repeatability():
     """Copies of one job in a large GPU batch must return identical results."""
     if not xt.cuda_init():
         if os.environ.get("XFOIL_TEST_REQUIRE_GPU") == "1":
-            raise AssertionError(f"GPU required: {xt.cuda_device_info()}")
+            raise AssertionError(f"GPU required, found: {xt.cuda_device_name()}")
         import pytest
         pytest.skip("CUDA is not available")
     afs = [xt.Airfoil.naca(code) for code in ("0012", "2412", "4412", "0018")]
