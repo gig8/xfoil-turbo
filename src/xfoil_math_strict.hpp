@@ -40,7 +40,134 @@ XM_FN double inv_c(int i) {
     return t[i];
 }
 
-XM_FN float log(float x) {
+#ifdef __CUDA_ARCH__
+struct Pair { float h, l; }; // h + l, with l much the smaller
+XM_FN Pair two_sum(float a, float b) { const float s = a + b, t = s - a; return {s, (a - (s - t)) + (b - t)}; }
+XM_FN Pair two_prod(float a, float b) { const float p = a * b; return {p, ::fmaf(a, b, -p)}; }
+XM_FN Pair inv_c_pair(int i) {
+    static constexpr Pair t[16] = {
+        {0x1.661ec8p+0f, -0x1.81c31p-26f},
+        {0x1.571ed4p+0f, 0x1.55f108p-25f},
+        {0x1.4953ap+0f, -0x1.e1fdeap-25f},
+        {0x1.3c995cp+0f, -0x1.e8ff9p-25f},
+        {0x1.30d19p+0f, 0x1.910c94p-25f},
+        {0x1.25e228p+0f, -0x1.3d1c58p-26f},
+        {0x1.1bb4a4p+0f, 0x1.434688p-25f},
+        {0x1.12359p+0f, -0x1.eea348p-25f},
+        {0x1.0953f4p+0f, 0x1.9900a8p-28f},
+        {0x1p+0f, 0x0p+0f},
+        {0x1.e608dp-1f, -0x1.32dc2ap-28f},
+        {0x1.ca4b32p-1f, -0x1.fb2acp-30f},
+        {0x1.b20366p-1f, -0x1.12a064p-26f},
+        {0x1.9c2d16p-1f, 0x1.d0d516p-28f},
+        {0x1.886e6p-1f, 0x1.bc20f6p-28f},
+        {0x1.767ddp-1f, -0x1.5596f4p-26f},
+    };
+    return t[i];
+}
+XM_FN Pair log_c_pair(int i) {
+    static constexpr Pair t[16] = {
+        {-0x1.57bf78p-2f, -0x1.1955bcp-31f},
+        {-0x1.2bef0ap-2f, -0x1.f01b76p-28f},
+        {-0x1.01eae8p-2f, 0x1.5d8b32p-31f},
+        {-0x1.b31d8ap-3f, -0x1.a0893ap-29f},
+        {-0x1.6574fp-3f, -0x1.580eecp-28f},
+        {-0x1.1aa2bcp-3f, -0x1.e7204p-29f},
+        {-0x1.a4e76cp-4f, -0x1.d181ccp-29f},
+        {-0x1.1973c6p-4f, 0x1.67b8ccp-30f},
+        {-0x1.252f44p-5f, 0x1.c7bcf8p-31f},
+        {0x0p+0f, 0x0p+0f},
+        {0x1.aa5aa6p-5f, -0x1.06d33ep-32f},
+        {0x1.c5e53ap-4f, 0x1.46c5d6p-29f},
+        {0x1.526e58p-3f, -0x1.1be4ap-28f},
+        {0x1.bc286p-3f, 0x1.a448eep-28f},
+        {0x1.1058bcp-2f, 0x1.140fdcp-27f},
+        {0x1.404306p-2f, -0x1.09223ep-27f},
+    };
+    return t[i];
+}
+XM_FN Pair exp2_pair(int i) {
+    static constexpr Pair t[32] = {
+        {0x1p+0f, 0x0p+0f},
+        {0x1.059b0ep+0f, -0x1.9d4f52p-25f},
+        {0x1.0b5586p+0f, 0x1.9f3122p-25f},
+        {0x1.11301ep+0f, -0x1.fdb496p-25f},
+        {0x1.172b84p+0f, -0x1.c15742p-27f},
+        {0x1.1d4874p+0f, -0x1.d2e8cap-25f},
+        {0x1.2387a6p+0f, 0x1.ceac48p-25f},
+        {0x1.29e9ep+0f, -0x1.5c0424p-25f},
+        {0x1.306fep+0f, 0x1.4636e2p-25f},
+        {0x1.371a74p+0f, -0x1.18aac6p-25f},
+        {0x1.3dea64p+0f, 0x1.824684p-25f},
+        {0x1.44e086p+0f, 0x1.8624b4p-30f},
+        {0x1.4bfdaep+0f, -0x1.593abcp-25f},
+        {0x1.5342b6p+0f, -0x1.2c561p-25f},
+        {0x1.5ab07ep+0f, -0x1.5bd5ecp-27f},
+        {0x1.6247ecp+0f, -0x1.f8b55p-25f},
+        {0x1.6a09e6p+0f, 0x1.9fcef4p-26f},
+        {0x1.71f75ep+0f, 0x1.1d8beep-25f},
+        {0x1.7a1148p+0f, -0x1.829fdp-25f},
+        {0x1.82589ap+0f, -0x1.accc7cp-26f},
+        {0x1.8ace54p+0f, 0x1.15506ep-27f},
+        {0x1.93737cp+0f, -0x1.e64744p-25f},
+        {0x1.9c4918p+0f, 0x1.51f848p-27f},
+        {0x1.a5503cp+0f, -0x1.b83b54p-25f},
+        {0x1.ae89fap+0f, -0x1.a94b14p-26f},
+        {0x1.b7f77p+0f, -0x1.a09438p-25f},
+        {0x1.c199bep+0f, -0x1.3d56b2p-27f},
+        {0x1.cb720ep+0f, -0x1.8837ccp-27f},
+        {0x1.d5818ep+0f, -0x1.822dbcp-27f},
+        {0x1.dfc974p+0f, -0x1.908c94p-25f},
+        {0x1.ea4afap+0f, 0x1.52486cp-27f},
+        {0x1.f50766p+0f, -0x1.246ebp-26f},
+    };
+    return t[i];
+}
+
+// log() above in pairs of floats, which a GPU works out far faster than doubles. False when the two could round apart.
+XM_FN bool log_quick(float x, float& y) {
+    const uint32_t ix = bits(x);
+    if (ix - 0x00800000u >= 0x7f800000u - 0x00800000u) return false;
+    const uint32_t tmp = ix - 0x3f330000u;
+    const int i = (tmp >> 19) % 16;
+    const float k = static_cast<float>(static_cast<int32_t>(tmp) >> 23), z = to_float(ix - (tmp & (0x1ffu << 23)));
+    const Pair inv = inv_c_pair(i), c = log_c_pair(i), p = two_prod(z, inv.h);
+    const Pair r = two_sum(p.h - 1.0f, p.l + z * inv.l);
+    const Pair s = two_prod(r.h, r.h);
+    constexpr Pair a2 = {-0x1.fffffp-2f, 0x1.beb7dcp-27f};
+    const Pair q = two_prod(s.h, a2.h);
+    const float cube = s.h * r.h;
+    const float ql = ::fmaf(s.l + 2.0f * r.h * r.l, a2.h, ::fmaf(s.h, a2.l, q.l)) + cube * ::fmaf(-0x1.00ea34p-2f, r.h, 0x1.5575bp-2f);
+    const Pair u = two_sum(k * 0x1.62e4p-1f, c.h), v = two_sum(u.h, r.h), w = two_sum(v.h, q.h);
+    const float low = ::fmaf(k, 0x1.7f7d1cp-20f, w.l + (v.l + (u.l + (c.l + (r.l + ql)))));
+    const float off = 0x1p-36f * ::fabsf(w.h) + 0x1p-22f * ::fabsf(cube);
+    y = w.h + (low - off);
+    return y == w.h + (low + off);
+}
+
+// The same for exp()
+XM_FN bool exp_quick(float x, float& y) {
+    if (!(::fabsf(x) < 86.0f)) return false;
+    constexpr Pair inv = {0x1.715476p+5f, 0x1.4ae0cp-21f}, one = {0x1.62e43p-6f, -0x1.e75a54p-35f};
+    const Pair p = two_prod(x, inv.h);
+    const float kd = ::rintf(p.h);
+    const Pair r = two_sum(p.h - kd, p.l + x * inv.l);
+    if (::fabsf(r.h) > 0.49999f) return false; // the double version may take the next k
+    const int ki = static_cast<int>(kd);
+    const Pair t = exp2_pair(ki & 31), q = two_prod(r.h, one.h);
+    const float ql = ::fmaf(r.h * r.h, ::fmaf(0x1.c6af84p-20f, r.h, 0x1.ebfce6p-13f), ::fmaf(r.l, one.h, ::fmaf(r.h, one.l, q.l)));
+    const Pair a = two_prod(t.h, q.h);
+    const float h = t.h + a.h;
+    const float low = (a.h - (h - t.h)) + ::fmaf(t.h, ql, ::fmaf(t.l, q.h, a.l + t.l));
+    const float off = 0x1p-36f * h;
+    y = h + (low - off);
+    if (y != h + (low + off)) return false;
+    y *= to_float(static_cast<uint32_t>((ki >> 5) + 127) << 23);
+    return true;
+}
+#endif
+
+XM_FN float log_double(float x) {
     static constexpr double log_c[16] = {
         -0x1.57bf7808caadep-2, -0x1.2bef0a7c06ddbp-2, -0x1.01eae7f513a67p-2, -0x1.b31d8a68224e9p-3,
         -0x1.6574f0ac07758p-3, -0x1.1aa2bc79c81p-3,   -0x1.a4e76ce8c0e5ep-4, -0x1.1973c5a611cccp-4,
@@ -67,6 +194,14 @@ XM_FN float log(float x) {
     return static_cast<float>(y);
 }
 
+XM_FN float log(float x) {
+#ifdef __CUDA_ARCH__
+    float y;
+    if (log_quick(x, y)) return y;
+#endif
+    return log_double(x);
+}
+
 // 2^(i/32) - (i << 47)
 XM_FN uint64_t exp2_table(uint64_t i) {
     static constexpr uint64_t t[32] = {
@@ -81,7 +216,7 @@ XM_FN uint64_t exp2_table(uint64_t i) {
     return t[i % 32];
 }
 
-XM_FN float exp(float x) {
+XM_FN float exp_double(float x) {
     const uint32_t top = (bits(x) >> 20) & 0x7ff;
     if (top >= 0x42bu) {
         if (bits(x) == 0xff800000u) return 0.0f;
@@ -100,6 +235,14 @@ XM_FN float exp(float x) {
     double y = madd(0x1.62e42ff0c52d6p-1 / 32, r, 1.0);
     y = madd(z, r2, y);
     return static_cast<float>(y * s);
+}
+
+XM_FN float exp(float x) {
+#ifdef __CUDA_ARCH__
+    float y;
+    if (exp_quick(x, y)) return y;
+#endif
+    return exp_double(x);
 }
 
 XM_FN int pow_check_int(uint32_t iy) { // 0 not an integer, 1 odd, 2 even
