@@ -19,7 +19,7 @@ using namespace xfoil;
 
 namespace {
 
-constexpr const char* XT_VERSION_STR = "xfoil-turbo g1.2.0, the Gig8 fork of xfoil-turbo 1.0.0 by Yuntu Aviation (GPLv3)";
+constexpr const char* XT_VERSION_STR = "xfoil-turbo g1.2.1, the Gig8 fork of xfoil-turbo 1.0.0 by Yuntu Aviation (GPLv3)";
 
 inline void cli_ensure_inviscid(AirfoilData& af) {
 #ifdef XFOIL_USE_DISPATCH
@@ -182,7 +182,7 @@ struct PolarAccum {
             fp = std::fopen(polar_file.c_str(), "w");
             if (fp) {
                 std::fprintf(fp, "\n");
-                std::fprintf(fp, "       XFOIL-TURBO g1.2.0 (Gig8 fork)      Version 6.99-exact\n");
+                std::fprintf(fp, "       XFOIL-TURBO g1.2.1 (Gig8 fork)      Version 6.99-exact\n");
                 std::fprintf(fp, "\n");
                 std::fprintf(fp, " Calculated polar for: %-32s\n", af.name.c_str());
                 std::fprintf(fp, "\n");

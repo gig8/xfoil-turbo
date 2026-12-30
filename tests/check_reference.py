@@ -53,7 +53,7 @@ def run_installed(expected_isa=None):
 
     package = Path(xt.__file__).resolve().parent
     dist = distribution("xfoil-turbo")
-    assert dist.version == xt.__version__ == "1.2.0+gig8"
+    assert dist.version == xt.__version__ == "1.2.1+gig8"
     assert package == Path(dist.locate_file("xfoil_turbo")).resolve()
     assert (package / "xfoil_cuda_kernels.cuh").is_file()
     assert any((package / ("libxfoil_turbo." + ext)).is_file() for ext in ("dll", "so"))
