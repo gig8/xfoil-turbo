@@ -76,11 +76,11 @@ jobs:
           fi
           ./build/verify_core > build/core.txt
           python -I tests/check_reference.py --core build/core.txt
-      - name: Installed wheel and notebook with CPU fallback
+      # The demonstration notebook belongs to xfoil-turbo 1.0.0 and is not run against this fork's version.
+      - name: Installed wheel with CPU fallback
         run: |
           python -I tests/check_reference.py
           python -I -m pytest -q -rs tests/test_installed.py tests/test_reference_guard.py
-          python -I tests/run_notebook.py
       - name: Wrapper and CLI features with optional live reference checks
         run: |
           python -m pytest -q -rs tests/test_python_api.py tests/test_array_limits.py \

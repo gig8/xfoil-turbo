@@ -155,6 +155,16 @@ def test_unknown_mode_is_refused():
     raise AssertionError("an unknown mode was accepted")
 
 
+def test_fast_is_a_flag_of_its_own():
+    c = lambda **k: xt.PolarConfig(re=1e6, **k).to_c().lvisc
+    assert c(mode="windows-6.99", fast=True) == c(mode="windows-6.99-fast") != c(mode="windows-6.99")
+    try:
+        c(fast=True)
+    except ValueError:
+        return
+    raise AssertionError("fast=True was accepted for the original solver")
+
+
 def test_gpu_gives_the_same_bits():
     if not xt.cuda_init():
         return  # no GPU here
