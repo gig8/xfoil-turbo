@@ -303,8 +303,16 @@ inline void march_store(SolverState& st, BLContext& b, StrictMarch& m) {
 }
 
 // One try. True once the station is done, and then m stands at the next one.
+// Whether two tries start from the same values. Any two NaN count as the same.
+inline bool same_try(const StrictMarch& a, const StrictMarch& b) {
+    const auto same = [](float x, float y) { return xm::bits(x) == xm::bits(y) || (x != x && y != y); };
+    return a.direct == b.direct && same(a.uei, b.uei) && same(a.thi, b.thi) && same(a.dsi, b.dsi) && same(a.ami, b.ami)
+        && same(a.cti, b.cti) && same(a.ueref, b.ueref) && same(a.hkref, b.hkref) && same(a.sens, b.sens) && same(a.htarg, b.htarg);
+}
+
 inline bool march_try(SolverState& st, BLContext& b, StrictMarch& m) {
     if (m.itbl == 0) march_station(st, b, m);
+    const StrictMarch before = m;
     ++m.itbl;
     const int is = m.is, ibl = m.ibl;
     slim::blprv(b, m.xsi, m.ami, m.cti, m.thi, m.dsi, m.dswaki, m.uei);
@@ -335,6 +343,8 @@ inline bool march_try(SolverState& st, BLContext& b, StrictMarch& m) {
         m.dsi = dsw + m.dswaki;
         found = m.dmax <= (m.building ? 1.0e-5f : 5.0e-6f);
     }
+    // XFOIL makes 25 tries. One that ends on the values it began with, not a number among them, repeats to the end: go to the last.
+    if (!found && m.itbl < 24 && m.thi != m.thi && same_try(before, m)) m.itbl = 24;
     if (!found && m.itbl < 25) return false;
 
     if (!found) march_give_up(st, b, m);

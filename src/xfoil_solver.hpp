@@ -348,6 +348,7 @@ inline int viscal(SolverState& st, const AirfoilData& af, int niter, const WakeC
         ++done;
         const Strict r = strict_iteration(st);
         if (r == Strict::does_not_fit) return done;
+        if (r == Strict::stands_still) done = niter;
         if (r == Strict::converged) break;
     }
     strict_end(st);

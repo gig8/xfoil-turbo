@@ -330,8 +330,9 @@ extern "C" __global__ void k_stations(Batch b, const int* list) {
 // VM, BLSOLV and the sums of UPDATE. The two right-hand sides are carried as two more columns of VM: XFOIL
 // does the same operations on them. Thread c owns columns c and c + 256, then row c in the back substitution.
 //
-// As on the CPU, a group of pivots is worked out first, in the block's shared memory, and then taken off the later rows
-// together. Each number still meets the pivots in XFOIL's order, but VM is read and written once for a whole group.
+// XFOIL takes each pivot off all later rows at once. Here a row waits in VM until its own group of stations is worked on
+// in the block's shared memory, and all earlier pivots are taken off it there, in XFOIL's order. Each number meets the same
+// operations in the same order, and VM is read and written about half as much.
 extern "C" __global__ void k_solve(Batch b, const int* list) {
     const int slot = list[blockIdx.x];
     SolverState& st = state(b, slot);
@@ -345,16 +346,18 @@ extern "C" __global__ void k_solve(Batch b, const int* list) {
     const float slen = st.s[st.n] - st.s[1];
     const float vacc[3] = {st.vaccel, st.vaccel * 2.0f / slen, st.vaccel * 2.0f / slen};
 
-    // P: row 3 of each pivot station of the group. W: the rows being worked on: the group, the station after it, and
-    // the first wake station when the group holds the upper trailing edge. t, in the same place: the multipliers.
+    // P: row 3 of each pivot station of an earlier group. W: the rows being worked on: the group, the station after it,
+    // and the first wake station when the group holds the upper trailing edge. t: what an earlier group multiplies with.
     __shared__ float P[G][T + 2];
     __shared__ float work[3 * (G + 2)][T + 2];
-    __shared__ float x[T][2];     // VDEL(3,*,IV) in the back substitution
+    __shared__ float x[T][2];     // VDEL(3,*,IV) in the back substitution. Before that, the place of t and any
     __shared__ short pan[T];
     __shared__ float vti[T];
     float (*const W)[T + 2] = work;
-    float (*const t)[G] = reinterpret_cast<float (*)[G]>(&work[0][0]);
-    static_assert(3 * T * G <= 3 * (G + 2) * (T + 2), "the multipliers fit in W");
+    constexpr int MOST = 3 * (G + 2); // rows in W
+    float (*const t)[G] = reinterpret_cast<float (*)[G]>(&x[0][0]);
+    float* const any = &x[0][0] + MOST * G;
+    static_assert(MOST * (G + 1) <= 2 * T, "t and any fit in x");
 
     if (tid < n) rows_of(st, tid, pan, vti);
     __syncthreads();
@@ -377,18 +380,63 @@ extern "C" __global__ void k_solve(Batch b, const int* list) {
             for (int k = 0; k < 3; ++k) A[(3 * r + k) * ld + c] = st.vdel[r + 1][k][c - n];
     __syncthreads();
 
+    int far_done = -1; // the last pivot already taken off the rows of station ivz while they wait in VM
     #pragma unroll 1
     for (int first = 0; first < n; first += G) {
         const int last = min(n, first + G) - 1, near = min(last + 1, n - 1);
         const bool te_here = ivte1 >= first && ivte1 <= last, far_z = te_here && ivz > near;
         const int rows = near - first + 1 + far_z; // stations in W
         const auto station = [&](int i) { return i <= near - first ? first + i : ivz; };
+        const int fresh = first == 0 ? 0 : 1; // station `first` is still in W, as the last group's `near`
         #pragma unroll 1
-        for (int c = tid; c < nc; c += T) if (c >= first)
+        for (int c = tid; c < nc; c += T) {
+            if (fresh) for (int k = 0; k < 3; ++k) W[k][c] = W[3 * G + k][c];
             #pragma unroll 1
-            for (int i = 0; i < rows; ++i)
+            for (int i = fresh; i < rows; ++i)
                 for (int k = 0; k < 3; ++k) W[3 * i + k][c] = A[(3 * station(i) + k) * ld + c];
+        }
         __syncthreads();
+
+        // Take every earlier group off the rows that have just come in
+        #pragma unroll 1
+        for (int from = 0; from < first && rows > fresh; from += G) {
+            const int to = from + G - 1;
+            #pragma unroll 1
+            for (int c = tid; c < nc; c += T) if (c > from)
+                for (int p = 0; p < G; ++p) P[p][c] = A[(3 * (from + p) + 2) * ld + c];
+            __syncthreads();
+            if (tid >= 3 * fresh && tid < 3 * rows) { // a thread for each row: its multipliers
+                const int q = tid;
+                const bool out = station(q / 3) == ivz && to <= far_done;
+                float s[G];
+                for (int p = 0; p < G; ++p) s[p] = W[q][from + p];
+                bool some = false;
+                for (int p = 0; p < G; ++p) {
+                    const float m = s[p];
+                    const bool on = !out && std::fabs(m) > vacc[q % 3];
+                    t[q][p] = on ? m : 0.0f;
+                    some = some || on;
+                    if (on) for (int c = p + 1; c < G; ++c) s[c] = s[c] - m * P[p][from + c];
+                }
+                any[q] = some ? 1.0f : 0.0f;
+            }
+            __syncthreads(); // hand-over: t
+            #pragma unroll 1
+            for (int c = tid; c < nc; c += T) if (c > to) {
+                float e[G];
+                for (int p = 0; p < G; ++p) e[p] = P[p][c];
+                #pragma unroll 1
+                for (int q = 3 * fresh; q < 3 * rows; ++q) {
+                    if (any[q] == 0.0f) continue;
+                    float w = W[q][c];
+                    for (int p = 0; p < G; ++p) if (t[q][p] != 0.0f) w = w - t[q][p] * e[p];
+                    W[q][c] = w;
+                }
+            }
+            __syncthreads();
+        }
+
+        // The group itself
         #pragma unroll 1
         for (int iv = first; iv <= last; ++iv) {
             const int i = iv - first;
@@ -420,7 +468,7 @@ extern "C" __global__ void k_solve(Batch b, const int* list) {
                 float s0 = R[0][c] - v0 * s2;
                 const float s1 = R[1][c] - v1 * s2;
                 s0 = s0 - a01 * s1;
-                R[0][c] = s0; R[1][c] = s1; R[2][c] = s2; P[i][c] = s2;
+                R[0][c] = s0; R[1][c] = s1; R[2][c] = s2;
                 if (iv == n - 1) continue;
                 const float* v = vb + 6 * (iv + 1);
                 for (int k = 0; k < 3; ++k) {
@@ -437,53 +485,17 @@ extern "C" __global__ void k_solve(Batch b, const int* list) {
             }
             __syncthreads();
         }
-        #pragma unroll 1
-        for (int c = tid; c < nc; c += T) if (c > first)
-            #pragma unroll 1
-            for (int i = 0; i < rows; ++i)
-                for (int k = 0; k < 3; ++k) A[(3 * station(i) + k) * ld + c] = W[3 * i + k][c];
-        __syncthreads(); // W is free, and t takes its place
-        if (near == n - 1) continue;
 
-        const int from = 3 * (near + 1), to = 3 * n;
+        // The pivot stations are done. `near` stays in W, and the rows of ivz wait in VM for their own group.
         #pragma unroll 1
-        for (int q = from + tid; q < to; q += T) {
-            float s[G];
-            for (int p = 0; p < G; ++p) s[p] = A[q * ld + first + p];
-            const bool out = far_z && q / 3 == ivz; // done above
-            for (int p = 0; p < G; ++p) {
-                const float m = s[p];
-                const bool on = !out && std::fabs(m) > vacc[q % 3];
-                t[q][p] = on ? m : 0.0f;
-                if (on) for (int c = p + 1; c < G; ++c) s[c] = s[c] - m * P[p][first + c];
-            }
-        }
-        __syncthreads(); // hand-over: t
-        #pragma unroll 1
-        for (int c = tid; c < nc; c += T) if (c > last) {
-            float e[G];
-            for (int p = 0; p < G; ++p) e[p] = P[p][c];
-            // Several rows at a time, so that a thread waits for memory once for all of them
-            constexpr int R = 6;
+        for (int c = tid; c < nc; c += T) if (c > first) {
             #pragma unroll 1
-            for (int q0 = from; q0 < to; q0 += R) {
-                float w[R];
-                bool any[R];
-                #pragma unroll
-                for (int i = 0; i < R; ++i) {
-                    any[i] = false;
-                    if (q0 + i < to) for (int p = 0; p < G; ++p) any[i] |= t[q0 + i][p] != 0.0f; // a NaN counts
-                }
-                #pragma unroll
-                for (int i = 0; i < R; ++i) if (any[i]) w[i] = A[(q0 + i) * ld + c];
-                #pragma unroll
-                for (int i = 0; i < R; ++i) if (any[i])
-                    for (int p = 0; p < G; ++p) if (t[q0 + i][p] != 0.0f) w[i] = w[i] - t[q0 + i][p] * e[p];
-                #pragma unroll
-                for (int i = 0; i < R; ++i) if (any[i]) A[(q0 + i) * ld + c] = w[i];
-            }
+            for (int i = 0; i <= last - first; ++i)
+                for (int k = 0; k < 3; ++k) A[(3 * (first + i) + k) * ld + c] = W[3 * i + k][c];
+            if (far_z) for (int k = 0; k < 3; ++k) A[(3 * ivz + k) * ld + c] = W[3 * (rows - 1) + k][c];
         }
-        __syncthreads(); // P and t are free again
+        __syncthreads();
+        if (far_z) far_done = last;
     }
     __syncthreads();
 
@@ -533,6 +545,7 @@ extern "C" __global__ void k_end(Batch b, const int* list, int n) {
     const Strict r = strict_finish(st);
     fingerprint(b, s, st, 3);
     ++s.iter;
+    if (r == Strict::stands_still) s.iter = s.itmax;
     if (r == Strict::go_on && s.iter < s.itmax) return;
     if (r != Strict::does_not_fit) strict_end(st);
     end_point(b, s, st);

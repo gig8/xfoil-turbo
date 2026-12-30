@@ -277,7 +277,7 @@ struct AmplMemo {
     float hk = 0, t = 0, rt = 0, ax = 0, ax_hk = 0, ax_t = 0, ax_rt = 0;
 };
 
-struct BLContext {
+struct alignas(16) BLContext {
     BLParams par;
     BLStation s1{}, s2{};
     AmplMemo  ampl1, ampl2;
@@ -314,7 +314,8 @@ struct BLContext {
 };
 
 // Where strict mode's march down the layers has got to, see xfoil_march_strict.hpp
-struct StrictMarch {
+// Aligned, as is BLContext: the GPU copies one of two of these, in 16-byte pieces if it takes either for aligned.
+struct alignas(16) StrictMarch {
     bool  building, direct;   // MRCHUE rather than MRCHDU; MRCHUE's edge velocity is given
     int   is, ibl, itbl;      // side, station, tries made there
     int   itrold;
@@ -467,6 +468,7 @@ struct SolverState {
         float usav[IZX]{}, unew[IZX]{}, u_ac[IZX]{};
         float qnew[IQX + 2]{}, q_ac[IQX + 2]{};
         Row   row[IZX]{};
+        unsigned long long lost = 0; // fingerprint of the last iteration, once CL is not a number
     } sys;
     StrictMarch march{};
 

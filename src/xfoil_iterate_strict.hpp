@@ -441,7 +441,40 @@ inline void strict_update(SolverState& st) {
     }
 }
 
-enum class Strict { go_on, converged, does_not_fit };
+inline unsigned long long mix(unsigned long long h, int v) { return (h ^ static_cast<unsigned>(v)) * 1099511628211ull; }
+inline unsigned long long mix(unsigned long long h, float v, bool zeros) { // zeros: keep the two apart
+    return mix(h, v != v ? 0x7fc00000 : v == 0.0f && !zeros ? 0 : static_cast<int>(xm::bits(v)));
+}
+
+// A fingerprint of everything that later stages read, for the tests. All NaNs count as one, and both zeros.
+// Stage 1 is the end of strict_stations and stage 2 of the solution. The solver uses VA and VB up, so they count only
+// before it, and VDEL only until UPDATE has read it. UPDATE sets RMSBL and RLX, which nothing reads before that.
+// Stage 4 is stage 3 with the two zeros kept apart, for strict_finish.
+inline unsigned long long strict_fingerprint(const SolverState& st, int stage) {
+    unsigned long long h = 1469598103934665603ull;
+    const bool zeros = stage == 4;
+    const float one[] = {st.alfa, st.cl, st.cm, st.cd, st.cdf, st.minf, st.reinf, st.sst, st.sst_go, st.sst_gp, stage >= 3 ? st.rmsbl : 0.0f,
+                         stage >= 3 ? st.rlx : 0.0f, st.cl_alf, st.xoctr[0], st.xoctr[1], st.tklam, layer(st).reybl};
+    for (float v : one) h = mix(h, v, zeros);
+    h = mix(h, st.ist); h = mix(h, st.nsys); h = mix(h, st.lvconv); h = mix(h, st.lblini);
+    for (int is = 0; is < 2; ++is) {
+        h = mix(h, st.itran[is]); h = mix(h, st.nbl[is]);
+        for (int ibl = 2; ibl <= st.nbl[is]; ++ibl) {
+            h = mix(h, st.xssi[is][ibl], zeros); h = mix(h, st.uedg[is][ibl], zeros); h = mix(h, st.uinv[is][ibl], zeros); h = mix(h, st.uinv_a[is][ibl], zeros);
+            h = mix(h, st.thet[is][ibl], zeros); h = mix(h, st.dstr[is][ibl], zeros); h = mix(h, st.ctau[is][ibl], zeros); h = mix(h, st.mass[is][ibl], zeros);
+        }
+    }
+    if (stage == 1 || stage == 2)
+        for (int iv = 1; iv <= st.nsys && iv <= IZX; ++iv)
+            for (int k = 0; k < 3; ++k)
+                for (int l = 0; l < 2; ++l) {
+                    h = mix(h, st.vdel[iv][k][l], zeros);
+                    if (stage == 1) { h = mix(h, st.va[iv][k][l], zeros); h = mix(h, st.vb[iv][k][l], zeros); }
+                }
+    return h;
+}
+
+enum class Strict { go_on, converged, does_not_fit, stands_still };
 
 inline Strict strict_finish(SolverState& st) {
     if (st.lalfa) {
@@ -462,11 +495,19 @@ inline Strict strict_finish(SolverState& st) {
         st.mvisc = st.minf;
         return Strict::converged;
     }
+    // XFOIL goes on to its last iteration when CL is not a number. By then an iteration mostly returns the state it was
+    // given, and once it has done so every further one must, so the caller can leave them out and keep every bit.
+    if (st.cl != st.cl) {
+        const unsigned long long now = strict_fingerprint(st, 4);
+        if (now == st.sys.lost) return Strict::stands_still;
+        st.sys.lost = now;
+    }
     return Strict::go_on;
 }
 
 // VISCAL before its loop, once the wake is in place. new_wake: it was made for this point.
 inline bool strict_start(SolverState& st, bool new_wake) {
+    st.sys.lost = 0;
     if (new_wake) { st.xte = 0.5f * (st.x[1] + st.x[st.n]); st.yte = 0.5f * (st.y[1] + st.y[st.n]); }
     qiset(st);
     if (!st.lipan) {
@@ -496,34 +537,6 @@ inline bool strict_start(SolverState& st, bool new_wake) {
 inline void strict_end(SolverState& st) {
     cpcalc(st.n + st.nw, st.qinv, st.qinf, st.minf, st.cpi);
     cpcalc(st.n + st.nw, st.qvis, st.qinf, st.minf, st.cpv);
-}
-
-// A fingerprint of everything that later stages read, for the tests. All NaNs count as one, and both zeros.
-// Stage 1 is the end of strict_stations and stage 2 of the solution. The solver uses VA and VB up, so they count only
-// before it, and VDEL only until UPDATE has read it. UPDATE sets RMSBL and RLX, which nothing reads before that.
-inline unsigned long long strict_fingerprint(const SolverState& st, int stage) {
-    unsigned long long h = 1469598103934665603ull;
-    const auto whole = [&h](int v) { h = (h ^ static_cast<unsigned>(v)) * 1099511628211ull; };
-    const auto add = [&whole](float v) { whole(v != v ? 0x7fc00000 : v == 0.0f ? 0 : static_cast<int>(xm::bits(v))); };
-    const float one[] = {st.alfa, st.cl, st.cm, st.cd, st.cdf, st.minf, st.reinf, st.sst, st.sst_go, st.sst_gp, stage == 3 ? st.rmsbl : 0.0f,
-                         stage == 3 ? st.rlx : 0.0f, st.cl_alf, st.xoctr[0], st.xoctr[1], st.tklam, layer(st).reybl};
-    for (float v : one) add(v);
-    whole(st.ist); whole(st.nsys); whole(st.lvconv); whole(st.lblini);
-    for (int is = 0; is < 2; ++is) {
-        whole(st.itran[is]); whole(st.nbl[is]);
-        for (int ibl = 2; ibl <= st.nbl[is]; ++ibl) {
-            add(st.xssi[is][ibl]); add(st.uedg[is][ibl]); add(st.uinv[is][ibl]); add(st.uinv_a[is][ibl]);
-            add(st.thet[is][ibl]); add(st.dstr[is][ibl]); add(st.ctau[is][ibl]); add(st.mass[is][ibl]);
-        }
-    }
-    if (stage == 1 || stage == 2)
-        for (int iv = 1; iv <= st.nsys && iv <= IZX; ++iv)
-            for (int k = 0; k < 3; ++k)
-                for (int l = 0; l < 2; ++l) {
-                    add(st.vdel[iv][k][l]);
-                    if (stage == 1) { add(st.va[iv][k][l]); add(st.vb[iv][k][l]); }
-                }
-    return h;
 }
 
 #ifndef XFOIL_DEVICE
