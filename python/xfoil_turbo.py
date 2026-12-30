@@ -271,8 +271,8 @@ class PanelParams:
 
 
 # "original" is xfoil-turbo's own solver. "windows-6.99" follows the source in XFOIL6.99.zip.
-# "windows-6.99-fast" divides and takes roots more quickly on the GPU, without the guarantee of the same bits. On the CPU
-# it is "windows-6.99".
+# fast=True divides and takes roots more quickly on the GPU, without the guarantee of the same bits. On the CPU it changes
+# nothing. "windows-6.99-fast" is "windows-6.99" with fast=True, as version g1.1.0 wrote it.
 MODES = ("original", "windows-6.99", "windows-6.99-fast")
 
 
@@ -292,10 +292,13 @@ class PolarConfig:
     idamp: int = 0
     viscous: bool = True
     mode: str = "original"  # one of MODES
+    fast: bool = False      # with a mode that follows XFOIL, on the GPU
 
     def _strict(self) -> bool:
         if self.mode not in MODES:
             raise ValueError(f"Unknown mode {self.mode!r}, choose from {MODES}")
+        if self.fast and self.mode == "original":
+            raise ValueError("fast=True needs a mode that follows XFOIL, such as 'windows-6.99'")
         return self.mode != "original"
 
     def to_c(self) -> XtPolarConfig:
@@ -307,7 +310,7 @@ class PolarConfig:
             float(self.xtr_top), float(self.xtr_bot),
             float(self.waklen), float(self.vaccel),
             int(self.itmax), int(self.idamp), (1 if self.viscous else 0) | (2 if self._strict() else 0)
-            | (4 if self.mode == "windows-6.99-fast" else 0),
+            | (4 if self.fast or self.mode == "windows-6.99-fast" else 0),
         )
 
 
