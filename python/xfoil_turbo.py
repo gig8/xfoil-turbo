@@ -271,7 +271,9 @@ class PanelParams:
 
 
 # "original" is xfoil-turbo's own solver. "windows-6.99" follows the source in XFOIL6.99.zip.
-MODES = ("original", "windows-6.99")
+# "windows-6.99-fast" divides and takes roots more quickly on the GPU, without the guarantee of the same bits. On the CPU
+# it is "windows-6.99".
+MODES = ("original", "windows-6.99", "windows-6.99-fast")
 
 
 @dataclass
@@ -304,7 +306,8 @@ class PolarConfig:
             float(self.ncrit), float(nb),
             float(self.xtr_top), float(self.xtr_bot),
             float(self.waklen), float(self.vaccel),
-            int(self.itmax), int(self.idamp), (1 if self.viscous else 0) | (2 if self._strict() else 0),
+            int(self.itmax), int(self.idamp), (1 if self.viscous else 0) | (2 if self._strict() else 0)
+            | (4 if self.mode == "windows-6.99-fast" else 0),
         )
 
 

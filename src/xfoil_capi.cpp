@@ -75,7 +75,7 @@ struct XtPolarConfig {
     float xstrip0, xstrip1;
     float waklen, vaccel;
     int32_t itmax, idamp;
-    int32_t lvisc; // bit 0: viscous. bit 1: strict mode. Same layout as version 1.0.0.
+    int32_t lvisc; // bit 0: viscous. bit 1: strict mode. bit 2: quick on the GPU. Same layout as version 1.0.0.
 };
 
 struct XtPolarPoint {
@@ -128,6 +128,7 @@ static PolarConfig to_cfg(const XtPolarConfig* c) {
     cfg.idamp  = c->idamp;
     cfg.lvisc  = (c->lvisc & 1) != 0;
     cfg.strict = (c->lvisc & 2) != 0;
+    cfg.quick  = cfg.strict && (c->lvisc & 4) != 0;
     return cfg;
 }
 

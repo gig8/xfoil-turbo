@@ -4,6 +4,7 @@
 // than 256 stations, inviscid points) goes to the strict CPU code, which gives the same bits.
 #include "xfoil_cuda.hpp"
 #include "xfoil_cuda_strict_abi.hpp"
+#include "xfoil_cuda_quick.hpp"
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -29,6 +30,7 @@ struct Module {
     cuda::CUresult (*mem_info)(size_t*, size_t*) = nullptr;
     size_t state_bytes = 0;
     bool ready = false;
+    bool quick = false; // see xfoil_cuda_quick.hpp
     std::string error;
 
     static bool read(const std::filesystem::path& p, std::string& out) {
@@ -62,7 +64,9 @@ struct Module {
              & CudaRuntime::load_sym(rt.h_nvrtc, "nvrtcGetProgramLogSize", rt.nvrtcGetProgramLogSize)
              & CudaRuntime::load_sym(rt.h_nvrtc, "nvrtcGetProgramLog", rt.nvrtcGetProgramLog)
              & CudaRuntime::load_sym(rt.h_nvrtc, "nvrtcGetCUBINSize", rt.nvrtcGetCUBINSize)
-             & CudaRuntime::load_sym(rt.h_nvrtc, "nvrtcGetCUBIN", rt.nvrtcGetCUBIN);
+             & CudaRuntime::load_sym(rt.h_nvrtc, "nvrtcGetCUBIN", rt.nvrtcGetCUBIN)
+             & CudaRuntime::load_sym(rt.h_nvrtc, "nvrtcGetPTXSize", rt.nvrtcGetPTXSize)
+             & CudaRuntime::load_sym(rt.h_nvrtc, "nvrtcGetPTX", rt.nvrtcGetPTX);
     }
 
     // Compile the kernels with the solver's own headers, or take them from the cache. The cache goes by the text of
@@ -104,7 +108,9 @@ struct Module {
                               "--prec-div=true", "--prec-sqrt=true", lanes.c_str(), turns.c_str()};
         for (const char* o : opts) all += o;
         char name[64];
-        std::snprintf(name, sizeof name, "xfoil_strict_%016llx.cubin", static_cast<unsigned long long>(CudaRuntime::fnv1a64(all)));
+        if (quick) all += Quick("div.rn.f32 %a,%b,%c;\nrcp.rn.f32 %a,%b;\nsqrt.rn.f32 %a,%b;").ptx;
+        std::snprintf(name, sizeof name, quick ? "xfoil_quick_%016llx.ptx" : "xfoil_strict_%016llx.cubin",
+                      static_cast<unsigned long long>(CudaRuntime::fnv1a64(all)));
         const fs::path cached = cuda::resolve_cubin_cache_dir(dir.parent_path()) / name;
         std::string got;
         if (read(cached, got) && !got.empty()) { bin.assign(got.begin(), got.end()); return true; }
@@ -122,9 +128,21 @@ struct Module {
             return false;
         }
         size_t n = 0;
-        rt.nvrtcGetCUBINSize(prog, &n);
-        bin.resize(n);
-        rt.nvrtcGetCUBIN(prog, bin.data());
+        if (quick) { // text, which the driver compiles when it loads it
+            std::string ptx;
+            rt.nvrtcGetPTXSize(prog, &n);
+            ptx.resize(n);
+            rt.nvrtcGetPTX(prog, ptx.data());
+            ptx.resize(std::strlen(ptx.c_str()));
+            const Quick q(ptx);
+            if (q.changed == 0) { rt.nvrtcDestroyProgram(&prog); error = "no division found to replace"; return false; }
+            bin.assign(q.ptx.begin(), q.ptx.end());
+            bin.push_back('\0');
+        } else {
+            rt.nvrtcGetCUBINSize(prog, &n);
+            bin.resize(n);
+            rt.nvrtcGetCUBIN(prog, bin.data());
+        }
         rt.nvrtcDestroyProgram(&prog);
         std::ofstream f(cached, std::ios::binary);
         if (f) f.write(bin.data(), static_cast<std::streamsize>(bin.size()));
@@ -159,8 +177,10 @@ struct Module {
         return ready = true;
     }
 
-    static Module& instance(CudaRuntime& rt, const std::string& root) {
-        static Module m;
+    static Module& instance(CudaRuntime& rt, const std::string& root, bool quick = false) {
+        static Module both[2];
+        Module& m = both[quick];
+        m.quick = quick;
         if (!m.ready) m.init(rt, root);
         return m;
     }
@@ -492,6 +512,23 @@ inline Results solve_batch(const std::vector<AirfoilData>& given, const std::vec
     cuda::GpuBenchStats stats{};
     Results results(jobs.size());
     if (threads <= 0) threads = cuda::cuda_default_threads();
+    const auto same = [&](const PolarJob& j) { return j.cfg.quick == jobs[0].cfg.quick; };
+    if (!std::all_of(jobs.begin(), jobs.end(), same)) { // two sets of kernels, one after the other
+        for (const bool quick : {false, true}) {
+            std::vector<int> index;
+            std::vector<PolarJob> part;
+            for (int j = 0; j < static_cast<int>(jobs.size()); ++j)
+                if (jobs[j].cfg.quick == quick) { index.push_back(j); part.push_back(jobs[j]); }
+            cuda::GpuBenchStats s{};
+            Results r = solve_batch(given, part, &s, max_slots, threads, root, share, nullptr, error);
+            for (size_t k = 0; k < index.size(); ++k) results[index[k]] = std::move(r[k]);
+            stats.cpu_prep_ms += s.cpu_prep_ms; stats.h2d_ms += s.h2d_ms; stats.gpu_exec_ms += s.gpu_exec_ms;
+            stats.cpu_exec_ms += s.cpu_exec_ms; stats.d2h_ms += s.d2h_ms; stats.total_ms += s.total_ms;
+            stats.waves += s.waves; stats.gpu_steps += s.gpu_steps;
+        }
+        if (out) *out = stats;
+        return results;
+    }
 
     std::vector<AirfoilData> airfoils(given.size());
 #ifdef _OPENMP
@@ -501,7 +538,7 @@ inline Results solve_batch(const std::vector<AirfoilData>& given, const std::vec
     stats.cpu_prep_ms = std::chrono::duration<double, std::milli>(clk::now() - t0).count();
 
     auto& rt = CudaRuntime::instance(root);
-    Module* m = rt.ready ? &Module::instance(rt, root) : nullptr;
+    Module* m = rt.ready ? &Module::instance(rt, root, !jobs.empty() && jobs[0].cfg.quick) : nullptr;
     const bool gpu = m && m->ready;
     if (error && !gpu) *error = m ? m->error : rt.last_error;
     if (m && !gpu) { // there is a GPU, so say why the CPU does the work

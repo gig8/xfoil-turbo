@@ -96,7 +96,8 @@ struct PolarConfig {
     int   idamp     = 0;     // 0: DAMPL, 1: DAMPL2
     bool  lvisc     = true;
     bool  use_schur = true;  // Exact Schur-complement BLSOLV (vs legacy BLSOLV)
-    bool  strict    = false; // Follow XFOIL's own iteration and sweep rules (CPU only)
+    bool  strict    = false; // Follow XFOIL's own iteration and sweep rules
+    bool  quick     = false; // With strict, on the GPU: quick division and square root, see xfoil_cuda_quick.hpp
 };
 
 // Single converged/attempted operating point result

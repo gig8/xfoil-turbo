@@ -181,6 +181,25 @@ def test_gpu_gives_the_same_bits():
                 assert np.array_equal(a[name], b[name], equal_nan=nans), name
 
 
+def test_fast_mode_on_the_gpu():
+    if not xt.cuda_init():
+        return  # no GPU here
+    airfoils = [xt.Airfoil.naca(code) for code in (12, 2412, 4415, 23012)]
+    settings = [dict(re=1e6), dict(re=2e5, ncrit=5.0), dict(re=3e6, mach=0.3), dict(re=1e6, xtr_top=0.1, xtr_bot=0.4)]
+    modes = ("windows-6.99", "windows-6.99-fast", "original")
+    jobs = [(i, xt.PolarConfig(mode=mode, itmax=40, **kw), [-2.0, 0.0, 3.0, 6.0])
+            for i in range(len(airfoils)) for kw in settings for mode in modes]
+    results, stats = xt.solve_batch(airfoils, jobs, backend="gpu")  # the three modes in one batch
+    assert stats.gpu_steps > 0, "the GPU was not used"
+    solved = 0
+    for exact, fast in zip(results[0::3], results[1::3]):
+        both = exact["converged"].astype(bool) & fast["converged"].astype(bool)
+        solved += both.sum()
+        for name in ("cl", "cd", "cm"):  # equal so far, but only this much is promised
+            assert np.allclose(exact[name][both], fast[name][both], rtol=1e-3, atol=1e-5), name
+    assert solved >= 50
+
+
 def test_every_processor_path_gives_the_same_bits():
     # The original solver runs first and leaves its threads rounding very small numbers to zero.
     code = """
