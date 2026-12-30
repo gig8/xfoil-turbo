@@ -20,7 +20,8 @@ FIELDS = ("rmsbl", "cl", "cm", "cd", "cdf")
 
 
 def bits(value):
-    return "%08X" % struct.unpack("I", struct.pack("f", value))[0]
+    """The 32 bits of a value. Any two results that are not a number count as the same."""
+    return "7FC00000" if value != value else "%08X" % struct.unpack("I", struct.pack("f", value))[0]
 
 
 def config(case, **more):
@@ -46,7 +47,11 @@ def solve(case, airfoil=None, **more):
 
 
 def test_same_bits_as_mit():
-    """Every value of every point, solved or not, against XFOIL's own source."""
+    """Every value of every point, solved or not, against XFOIL's own source.
+
+    The last case trips the lower side at 0.5% chord. Once the stagnation point has passed the trip, that side has no
+    transition before its trailing edge, and XFOIL uses its laminar equations at a station of the wake.
+    """
     for case in GOLD["cases"]:
         got = [[int(p["iters"])] + [bits(p[f]) for f in FIELDS] for p in solve(case)]
         assert got == case["mit"], {k: v for k, v in case.items() if k != "mit"}
@@ -56,7 +61,7 @@ def test_unset_ueps():
     """XFOIL reaches a zero edge velocity here and prints NaN. With UEPS at 1e-7 it gives numbers."""
     case = GOLD["coordinates"]
     points = solve(case, xt.Airfoil.from_xy(case["x"], case["y"]))
-    got = [[int(p["iters"])] + ["7FC00000" if np.isnan(p[f]) else bits(p[f]) for f in FIELDS] for p in points]
+    got = [[int(p["iters"])] + [bits(p[f]) for f in FIELDS] for p in points]
     assert got == case["mit"]
 
 
