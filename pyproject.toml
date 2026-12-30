@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "xfoil-turbo"
-version = "1.0.0"
+version = "1.1.0+gig8"
 description = "Batch 2D airfoil polars with a C++ XFOIL 6.99 port and optional CUDA acceleration"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -24,7 +24,7 @@ classifiers = [
 
 [project.urls]
 Repository = "https://github.com/yuntu-aviation/xfoil-turbo"
-Issues = "https://github.com/yuntu-aviation/xfoil-turbo/issues"
+Fork = "https://github.com/gig8/xfoil-turbo"
 
 [project.optional-dependencies]
 test = ["pytest>=8"]

@@ -8,6 +8,13 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
+# The windows-6.99 kernels are compiled on first use from the solver's own headers.
+STRICT = {"xfoil_turbo/xfoil_" + n for n in (
+    "cuda_strict.cuh", "cuda_std.hpp", "cuda_strict_abi.hpp", "types.hpp", "math_strict.hpp", "spline.hpp", "linalg.hpp",
+    "panel.hpp", "bl.hpp", "closures_strict.hpp", "blsys_strict.hpp", "blsolv.hpp", "march_strict.hpp",
+    "iterate_strict.hpp", "solver.hpp")}
+
+
 def main(folder):
     archive, = folder.glob("*.tar.gz")
     wheel, = folder.glob("*.whl")
@@ -30,11 +37,11 @@ def main(folder):
         prefix = metadata.rsplit("/", 1)[0] + "/"
         payload = {n for n in names if not n.startswith(prefix)}
         assert payload == {"xfoil_turbo/__init__.py", "xfoil_turbo/" + native,
-                           "xfoil_turbo/xfoil_cuda_kernels.cuh"}, payload
+                           "xfoil_turbo/xfoil_cuda_kernels.cuh"} | STRICT, payload
         assert "Root-Is-Purelib: false" in whl.read(prefix + "WHEEL").decode()
         meta = BytesParser().parsebytes(whl.read(metadata))
         assert meta["License-Expression"] == "GPL-3.0-or-later"
-        assert meta["Name"] == "xfoil-turbo" and meta["Version"] == "1.0.0"
+        assert meta["Name"] == "xfoil-turbo" and meta["Version"] == "1.1.0+gig8"
         assert "Repository, https://github.com/yuntu-aviation/xfoil-turbo" in meta.get_all("Project-URL", [])
         for doc in ("LICENSE", "NOTICE"):
             assert whl.read(prefix + "licenses/" + doc).splitlines() == (ROOT / doc).read_bytes().splitlines()

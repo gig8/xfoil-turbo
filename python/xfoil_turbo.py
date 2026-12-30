@@ -127,7 +127,7 @@ assert POLAR_DTYPE.itemsize == ctypes.sizeof(XtPolarPoint), (
 # DLL loader
 # ---------------------------------------------------------------------------
 
-__version__ = "1.0.0"
+__version__ = "1.1.0+gig8"
 _ROOT = Path(__file__).resolve().parent.parent
 _DLL_HANDLES = []
 _LIB: Optional[ctypes.CDLL] = None
