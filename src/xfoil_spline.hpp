@@ -1,6 +1,7 @@
 #pragma once
 #include "xfoil_types.hpp"
 #include <cmath>
+#include <limits>
 #include <algorithm>
 #include <vector>
 
@@ -253,6 +254,9 @@ inline void setexp(float* s, float ds1, float smax, int nn) {
 
     s[1] = 0.0f;
     float ds = ds1;
+#if XFOIL_STRICT
+    if (nex <= 1) ds = std::numeric_limits<float>::quiet_NaN(); // XFOIL stops here: "N too small". No point is solved, as when its arrays are full.
+#endif
     for (int n = 2; n <= nn; ++n) {
         s[n] = s[n - 1] + ds;
         ds *= ratio;

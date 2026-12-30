@@ -27,12 +27,12 @@
 
 ## About This Version
 
-This is version g1.2.0 of the Gig8 fork, changed in December 2026 from xfoil-turbo 1.0.0 by Feng Tian. The solver, the kernels and the speed described on this page are Feng's work. We added two modes for those who need the numbers of MIT XFOIL itself, and a check that refuses input too large for the fixed arrays.
+This is version g1.2.1 of the Gig8 fork, changed in December 2026 from xfoil-turbo 1.0.0 by Feng Tian. The solver, the kernels and the speed described on this page are Feng's work. We added two modes for those who need the numbers of MIT XFOIL itself, and a check that refuses input too large for the fixed arrays.
 
 | Mode | What it gives | When to use it |
 |---|---|---|
 | `original` (the default) | The solver of xfoil-turbo 1.0.0 | Screening many airfoils quickly |
-| `windows-6.99` | The results of XFOIL 6.99, to the last bit, on the CPU and the GPU | A reference, or a replacement for XFOIL in existing work |
+| `windows-6.99` | The results of the XFOIL 6.99 solver, to the last bit, on the CPU and the GPU | A reference, or a replacement for XFOIL in existing work |
 | `windows-6.99` with `fast=True` | The same calculation with quicker division and square root on the GPU | Many points, with results as close to XFOIL as we could keep them |
 
 ```python
@@ -41,11 +41,26 @@ flow = xt.PolarConfig(re=1e6, mode="windows-6.99", fast=True)
 
 Both settings belong to each job, so one batch may hold all three. The name `windows-6.99-fast` from version g1.1.0 still works and means the same. The command line program accepts `--mode windows-6.99`.
 
-**What we compared.** Our reference is the Windows source of XFOIL 6.99, compiled with gfortran 13. We ran 1,000 random sweeps through it and through the `windows-6.99` mode on the CPU. The two agreed at every iteration of 991 sweeps. XFOIL did not finish the other nine within our time limit of 40 seconds. We then compared the GPU with the CPU after every stage of the calculation on several further sets of 1,000 sweeps, and found no difference.
+**Please use g1.2.1 in place of g1.0 to g1.2.0.** The `windows-6.99` mode of those versions had two faults, and both are corrected here. The `original` mode is not changed.
+
+- When the flow stayed laminar to the trailing edge on one side, the mode used the wrong equations at one station in the wake. It could then give a different result, or report a solution where XFOIL finds none. This is rare in ordinary work, and it comes up mostly when a trip is placed very near the nose. It affected the CPU and the GPU.
+- When `VISC` was typed alone and the Reynolds number was given at the prompt, the command line program ignored that number and solved at 1,000,000. The Python library was not affected.
+
+**What we compared.** Our reference is the Windows source of XFOIL 6.99, compiled with gfortran 13 on one computer. We ran 10,000 random sweeps through it and through the `windows-6.99` mode on the CPU, and 5,000 of them were drawn after the code was finished. All of them agreed to the last bit at every iteration. In 66 of these sweeps the drag or another result becomes infinite, and XFOIL then never finishes drawing the number on its plot. We compared those 66 with a copy of XFOIL that leaves out the drawing of numbers and is otherwise the same. We also compared the GPU with the CPU after every stage of the calculation on 2,000 sweeps, and found no difference.
+
+**What still differs from XFOIL.** The comparison covers the solver and the commands used in those sweeps. We know of these differences in the `windows-6.99` mode.
+
+- `MDES` and `QDES` are the routines of xfoil-turbo 1.0.0, and their results are not identical to those of XFOIL.
+- `INTE`, and the commands `!`, `GSET`, `SYMM` and `RERO` within `GDES`, are not available.
+- The settings file `xfoil.def` and the command `RDEF` are ignored.
+- Some airfoil files in unusual forms are read by one program and refused by the other.
+- Some columns of polar files differ when the calculation is inviscid.
+- `ITER` and `TYPE` accept a number with a fraction or an exponent, which XFOIL refuses.
+- Where XFOIL stops because its arrays are full, this program marks the point as not solved and continues.
 
 The fast mode does not carry the same assurance. Its division is correctly rounded for numbers of ordinary size, and it can fail without notice when the numbers become extreme. We have compared it with the exact mode on 42,200 points. Every point that converged was identical. Five points that did not converge were different.
 
-**Speed and agreement.** The table gives the GPU time for 20,000 single points on 300 airfoils from the UIUC collection, on an RTX 3090. The Reynolds numbers run from 50,000 to 10 million and the angles from −2° to 8°, with a limit of 40 iterations. A point counts as different when its lift coefficient is off by more than 0.01 or its drag by more than 5 counts, among the points that both modes solve.
+**Speed and agreement.** The table was measured with g1.2.0. It gives the GPU time for 20,000 single points on 300 airfoils from the UIUC collection, on an RTX 3090. The Reynolds numbers run from 50,000 to 10 million and the angles from −2° to 8°, with a limit of 40 iterations. A point counts as different when its lift coefficient is off by more than 0.01 or its drag by more than 5 counts, among the points that both modes solve.
 
 | Mode | Time | Points solved | Points that differ from `windows-6.99` |
 |---|---:|---:|---:|

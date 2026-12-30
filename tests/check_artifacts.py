@@ -41,7 +41,7 @@ def main(folder):
         assert "Root-Is-Purelib: false" in whl.read(prefix + "WHEEL").decode()
         meta = BytesParser().parsebytes(whl.read(metadata))
         assert meta["License-Expression"] == "GPL-3.0-or-later"
-        assert meta["Name"] == "xfoil-turbo" and meta["Version"] == "1.2.0+gig8"
+        assert meta["Name"] == "xfoil-turbo" and meta["Version"] == "1.2.1+gig8"
         assert "Repository, https://github.com/yuntu-aviation/xfoil-turbo" in meta.get_all("Project-URL", [])
         for doc in ("LICENSE", "NOTICE"):
             assert whl.read(prefix + "licenses/" + doc).splitlines() == (ROOT / doc).read_bytes().splitlines()

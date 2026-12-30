@@ -87,8 +87,13 @@ struct StrictSession {
             std::printf("Loaded %s (N=%d)\n", af.name.c_str(), af.nb);
         } else if (c == "NACA") {
             float id = 0.0f;
-            Ask{in, parse_floats(rest)}(0, id);
-            if (g.naca(af, static_cast<int>(id), pp)) {
+            Ask ask{in, parse_floats(rest)};
+            ask(0, id);
+            if (id <= 0.0f) { ask.given.clear(); ask(0, id); }
+            const int digits = static_cast<int>(id);
+            if (digits > 9999 && digits / 100 % 10 != 0) { // XFOIL has only the five series 210 to 250
+                std::printf(" Illegal 5-digit designation\n First three digits must be 210, 220, ... 250\n");
+            } else if (g.naca(af, digits, pp)) {
                 af.ends_shared = af.chord_shared = false;
                 st.lblini = false;
                 same = false;
@@ -244,6 +249,8 @@ struct StrictSession {
                 float ispl = 1.0f;
                 g.cadd_defaults(af, a, b, d);
                 ask(0, a); ask(1, ispl);
+                // XFOIL reads the line once as whole numbers, and gets none when one of them has a fraction
+                for (float v : ask.given) if (ask.given.size() >= 2 && v != std::trunc(v)) ispl = 0.0f;
                 if (ask.given.size() >= 4) {
                     b = ask.given[2]; d = ask.given[3];
                 } else if (read_line(in, line)) {
@@ -357,6 +364,10 @@ struct StrictSession {
         } else if (c == "ITER") {
             float n = static_cast<float>(cfg.itmax);
             ask(0, n);
+            while (n < 1.0f && !in.eof()) { // asks again until the limit makes sense
+                ask.given.clear();
+                ask(0, n);
+            }
             if (n >= 1.0f) cfg.itmax = static_cast<int>(n);
             return true;
         } else if (c == "WAK") {

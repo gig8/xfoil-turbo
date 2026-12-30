@@ -146,7 +146,7 @@ static XtPolarPoint to_xt_pt(const PolarPoint& p) {
 XT_API int32_t xt_has_strict() { return 1; }
 
 XT_API const char* xt_version() {
-    return "1.2.0+gig8";
+    return "1.2.1+gig8";
 }
 
 XT_API void xt_cpu_isa_name(char* buf, int32_t buf_len) {

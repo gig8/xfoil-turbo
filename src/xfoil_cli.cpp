@@ -19,7 +19,7 @@ using namespace xfoil;
 
 namespace {
 
-constexpr const char* XT_VERSION_STR = "xfoil-turbo g1.2.0, the Gig8 fork of xfoil-turbo 1.0.0 by Yuntu Aviation (GPLv3)";
+constexpr const char* XT_VERSION_STR = "xfoil-turbo g1.2.1, the Gig8 fork of xfoil-turbo 1.0.0 by Yuntu Aviation (GPLv3)";
 
 inline void cli_ensure_inviscid(AirfoilData& af) {
 #ifdef XFOIL_USE_DISPATCH
@@ -99,7 +99,29 @@ bool split_cmd(const std::string& line, std::string& cmd, std::string& rest) {
     return true;
 }
 
+// Numbers as XFOIL's GETFLT reads them: split at spaces and commas, D as well as E before an exponent, nothing after
+// "!", and none at all when one of them is not a number.
+std::vector<float> parse_getflt(std::string s) {
+    s = s.substr(0, std::min(s.find('!'), size_t{128}));
+    std::vector<float> v;
+    for (size_t k = 0; k < s.size();) {
+        if (s[k] == ' ' || s[k] == '\r') { ++k; continue; }
+        const size_t e = std::min(s.find_first_of(" ,\r", k), s.size());
+        std::string t = s.substr(k, e - k);
+        k = e + 1;
+        if (t.empty()) { v.push_back(0.0f); continue; } // nothing between two commas
+        for (char& c : t) if (c == 'd' || c == 'D') c = 'e';
+        char* end = nullptr;
+        const float x = std::strtof(t.c_str(), &end);
+        if (*end != '\0' && *end != '\t') return {};
+        v.push_back(x);
+    }
+    return v;
+}
+bool numbers_as_xfoil = false; // set once, by the strict command line
+
 std::vector<float> parse_floats(const std::string& s) {
+    if (numbers_as_xfoil) return parse_getflt(s);
     std::vector<float> v;
     std::istringstream iss(s);
     float x = 0.0f;
@@ -160,7 +182,7 @@ struct PolarAccum {
             fp = std::fopen(polar_file.c_str(), "w");
             if (fp) {
                 std::fprintf(fp, "\n");
-                std::fprintf(fp, "       XFOIL-TURBO g1.2.0 (Gig8 fork)      Version 6.99-exact\n");
+                std::fprintf(fp, "       XFOIL-TURBO g1.2.1 (Gig8 fork)      Version 6.99-exact\n");
                 std::fprintf(fp, "\n");
                 std::fprintf(fp, " Calculated polar for: %-32s\n", af.name.c_str());
                 std::fprintf(fp, "\n");
@@ -518,7 +540,7 @@ void run_oper(std::istream& in, AirfoilData& af, PolarConfig& cfg,
                 if (old_cmd.empty()) { std::printf(" Previous .OPER command not valid\n"); continue; }
                 cmd = old_cmd;
                 rest = old_rest;
-                st.recalc = true;
+                st.recalc = cmd == "ALFA" || cmd == "CL" || cmd == "CLI"; // a sequence is simply run again
             }
             if (strict->oper(in, cmd, rest, cfg, st)) continue;
             if (cmd == "ALFA" || cmd == "CL" || cmd == "CLI" || cmd == "ASEQ" || cmd == "CSEQ") { old_cmd = cmd; old_rest = rest; }
@@ -703,7 +725,11 @@ int run_interactive(std::istream& in, bool strict = false) {
     PolarConfig cfg;
     cfg.lvisc = false; // MIT XFOIL starts inviscid until VISC is entered!
     cfg.strict = strict;
-    if (strict) cfg.itmax = 10; // XFOIL's limit when the script gives no ITER
+    if (strict) {
+        cfg.itmax = 10;      // XFOIL's limit when the script gives no ITER
+        cfg.reinf1 = 0.0f;   // and no Reynolds number, so that VISC asks for one
+        numbers_as_xfoil = true;
+    }
     bool state_ready = false;
     bool geom_dirty = true;
     std::unique_ptr<StrictSession> session;

@@ -22,13 +22,17 @@ namespace slim = ::xfoil;
 // BLSYS, with each routine called in one place.
 inline int strict_type(const BLContext& b) { return b.wake ? 3 : (b.turb || b.tran) ? 2 : 1; }
 
+// XFOIL asks in another order here than for the closures: a wake station not yet marked turbulent gets the laminar
+// equations. It happens when both a trip and the march find no transition before the trailing edge.
+inline int strict_equations(const BLContext& b) { return b.simi ? 0 : !b.turb ? 1 : b.wake ? 3 : 2; }
+
 // The equations between two stations, both of which have been through blvar
 inline void strict_interval_equations(BLContext& b) {
     const int type = strict_type(b);
     blmid(b, type);
     if (b.simi) b.s1 = b.s2;
     if (b.tran) trdif(b);
-    else        bldif(b, b.simi ? 0 : type);
+    else        bldif(b, strict_equations(b));
     for (int k = 1; k <= 4; ++k) {
         if (b.simi) {
             for (int l = 1; l <= 5; ++l) {
@@ -62,7 +66,7 @@ inline void march_interval(BLContext& b) {
         slim::trdif(b);
     } else {
         slim::blmid(b, type);
-        slim::bldif(b, type);
+        slim::bldif(b, strict_equations(b));
     }
     for (int k = 1; k <= 3; ++k) b.vs2[k][4] = b.vs2[k][4] * b.s2.u_uei;
 }
