@@ -9,6 +9,7 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <random>
 #include <thread>
 #include <tuple>
 #include <cstddef>
@@ -40,6 +41,33 @@ struct Module {
         ss << f.rdbuf();
         out = ss.str();
         return true;
+    }
+
+    // A kept file ends with a checksum of the rest, so that one cut short or changed is compiled again.
+    static bool read_kept(const std::filesystem::path& p, std::vector<char>& bin) {
+        std::string all;
+        uint64_t sum = 0;
+        if (!read(p, all) || all.size() <= sizeof sum) return false;
+        std::memcpy(&sum, all.data() + all.size() - sizeof sum, sizeof sum);
+        all.resize(all.size() - sizeof sum);
+        if (sum != CudaRuntime::fnv1a64(all)) return false;
+        bin.assign(all.begin(), all.end());
+        return true;
+    }
+
+    // Written under another name first: a second process never sees half a file.
+    static void keep(const std::filesystem::path& p, const std::vector<char>& bin) {
+        namespace fs = std::filesystem;
+        const uint64_t sum = CudaRuntime::fnv1a64(std::string(bin.begin(), bin.end()));
+        fs::path part = p;
+        part += "." + std::to_string(std::random_device{}()) + ".part";
+        std::error_code ec;
+        std::ofstream f(part, std::ios::binary);
+        f.write(bin.data(), static_cast<std::streamsize>(bin.size()));
+        f.write(reinterpret_cast<const char*>(&sum), sizeof sum);
+        f.close();
+        if (f) fs::rename(part, p, ec);
+        if (!f || ec) fs::remove(part, ec);
     }
 
     static bool load_nvrtc(CudaRuntime& rt) {
@@ -112,8 +140,7 @@ struct Module {
         std::snprintf(name, sizeof name, quick ? "xfoil_quick_%016llx.ptx" : "xfoil_strict_%016llx.cubin",
                       static_cast<unsigned long long>(CudaRuntime::fnv1a64(all)));
         const fs::path cached = cuda::resolve_cubin_cache_dir(dir.parent_path()) / name;
-        std::string got;
-        if (read(cached, got) && !got.empty()) { bin.assign(got.begin(), got.end()); return true; }
+        if (read_kept(cached, bin)) return true;
 
         if (!load_nvrtc(rt)) { error = "NVRTC not found"; return false; }
         cuda::nvrtcProgram prog = nullptr;
@@ -144,8 +171,7 @@ struct Module {
             rt.nvrtcGetCUBIN(prog, bin.data());
         }
         rt.nvrtcDestroyProgram(&prog);
-        std::ofstream f(cached, std::ios::binary);
-        if (f) f.write(bin.data(), static_cast<std::streamsize>(bin.size()));
+        keep(cached, bin);
         return true;
     }
 
