@@ -5,14 +5,22 @@
 #include <vector>
 
 namespace xfoil {
+#if XFOIL_STRICT && defined(XFOIL_COMPUTE_NS) // the strict copy keeps its own version
+namespace XFOIL_COMPUTE_NS {
+#endif
 
 // Solves KK-long tridiagonal system (1-based arrays 1..kk)
 inline void trisol(float* a, const float* b, float* c, float* d, int kk) {
     for (int k = 2; k <= kk; ++k) {
         int km = k - 1;
+#if XFOIL_STRICT // XFOIL divides twice
+        c[km] = c[km] / a[km];
+        d[km] = d[km] / a[km];
+#else
         float inv_a = 1.0f / a[km];
         c[km] *= inv_a;
         d[km] *= inv_a;
+#endif
         a[k] -= b[k] * c[km];
         d[k] -= b[k] * d[km];
     }
@@ -28,10 +36,15 @@ inline void splind(const float* x, float* xs, const float* s, int n, float xs1, 
         if (n == 1) xs[1] = 0.0f;
         return;
     }
+#ifdef XFOIL_DEVICE
+    constexpr int STACK_MAX = PANEL_MAX + 2; // the GPU takes no airfoil with more panels
+#else
     constexpr int STACK_MAX = 2048;
+#endif
     float a_buf[STACK_MAX], b_buf[STACK_MAX], c_buf[STACK_MAX];
-    std::vector<float> a_vec, b_vec, c_vec;
     float *a = a_buf, *b = b_buf, *c = c_buf;
+#ifndef XFOIL_DEVICE
+    std::vector<float> a_vec, b_vec, c_vec;
     if (n + 1 >= STACK_MAX) {
         a_vec.resize(n + 2);
         b_vec.resize(n + 2);
@@ -40,6 +53,7 @@ inline void splind(const float* x, float* xs, const float* s, int n, float xs1, 
         b = b_vec.data();
         c = c_vec.data();
     }
+#endif
 
     for (int i = 2; i <= n - 1; ++i) {
         float dsm = s[i] - s[i - 1];
@@ -188,6 +202,18 @@ inline void scalc(const float* x, const float* y, float* s, int n) {
     }
 }
 
+#if XFOIL_STRICT
+// RATIO**NEX with a whole-number power, by repeated squaring as gfortran does it.
+inline float powi(float x, int m) {
+    float y = (m % 2) ? x : 1.0f;
+    while (m >>= 1) {
+        x = x * x;
+        if (m % 2) y *= x;
+    }
+    return y;
+}
+#endif
+
 inline void setexp(float* s, float ds1, float smax, int nn) {
     float sigma = smax / ds1;
     int nex = nn - 1;
@@ -208,11 +234,16 @@ inline void setexp(float* s, float ds1, float smax, int nn) {
 
     if (ratio != 1.0f) {
         for (int iter = 1; iter <= 100; ++iter) {
-            float rp = std::pow(ratio, static_cast<float>(nex));
+#if XFOIL_STRICT
+            const float rp = powi(ratio, nex), rp1 = powi(ratio, nex - 1);
+#else
+            float rp = fm::pow(ratio, static_cast<float>(nex));
+            const float rp1 = fm::pow(ratio, static_cast<float>(nex - 1));
+#endif
             float sigman = (rp - 1.0f) / (ratio - 1.0f);
-            float res = std::pow(sigman, rni) - std::pow(sigma, rni);
-            float dresdr = rni * std::pow(sigman, rni)
-                         * (rnex * std::pow(ratio, static_cast<float>(nex - 1)) - sigman)
+            float res = fm::pow(sigman, rni) - fm::pow(sigma, rni);
+            float dresdr = rni * fm::pow(sigman, rni)
+                         * (rnex * rp1 - sigman)
                          / (rp - 1.0f);
             float dratio = -res / dresdr;
             ratio += dratio;
@@ -229,11 +260,14 @@ inline void setexp(float* s, float ds1, float smax, int nn) {
 }
 
 inline float atanc(float y, float x, float thold) {
-    float thnew = std::atan2(y, x);
+    float thnew = fm::atan2(y, x);
     float dthet = thnew - thold;
     float sgn = (dthet >= 0.0f) ? 1.0f : -1.0f;
     float dtcorr = dthet - TPI_F * static_cast<float>(static_cast<int>((dthet + sgn * PI_F) / TPI_F));
     return thold + dtcorr;
 }
 
+#if XFOIL_STRICT && defined(XFOIL_COMPUTE_NS)
+} // namespace XFOIL_COMPUTE_NS
+#endif
 } // namespace xfoil

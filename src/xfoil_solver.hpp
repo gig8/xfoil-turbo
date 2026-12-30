@@ -1,9 +1,12 @@
 #pragma once
-#include "xfoil_blsolv.hpp"
+#include "xfoil_iterate_strict.hpp"
 #include <vector>
 #include <memory>
 #include <map>
 #include <cmath>
+#if XFOIL_STRICT && (defined(__SSE2__) || defined(_M_X64))
+#include <xmmintrin.h>
+#endif
 #ifdef _OPENMP
 #include <omp.h>
 #endif
@@ -13,7 +16,8 @@ namespace xfoil {
 namespace XFOIL_COMPUTE_NS {
 #endif
 
-inline void init_solver_state(SolverState& st, const AirfoilData& af, const PolarConfig& cfg) {
+template <class Airfoil>
+inline void init_solver_state(SolverState& st, const Airfoil& af, const PolarConfig& cfg) {
     st.n = af.n;
     st.nw = 0;
     std::memcpy(st.x + 1,      af.x + 1,      af.n * sizeof(float));
@@ -49,6 +53,7 @@ inline void init_solver_state(SolverState& st, const AirfoilData& af, const Pola
     st.waklen = cfg.waklen;
     st.vaccel = cfg.vaccel;
     st.idamp  = cfg.idamp;
+    st.strict = cfg.strict;
     st.lvisc  = cfg.lvisc;
 
     st.lwake = false; st.lblini = false; st.lipan = false; st.lvconv = false;
@@ -57,13 +62,17 @@ inline void init_solver_state(SolverState& st, const AirfoilData& af, const Pola
     st.schur.valid = false; st.schur.reuse_cnt = 0; st.schur.prev_reuse = false;
     st.awake = -999.0f; st.avisc = -999.0f; st.mvisc = -999.0f;
     st.xoctr[0] = 1.0f; st.xoctr[1] = 1.0f;
-    st.bl.par.reset();
+    layer(st).par.reset();
+#if XFOIL_STRICT // the state may have served another job, and these are reported even when nothing sets them
+    st.cd = st.cdf = st.rmsbl = 0.0f;
+#endif
 
     mrcl(st, 1.0f, st.minf_cl, st.reinf_cl);
     comset(st);
 }
 
-inline void attach_wake_cache(SolverState& st, const WakeCache& wc) {
+template <class Wake>
+inline void attach_wake_cache(SolverState& st, const Wake& wc) {
     int n = st.n;
     st.nw = wc.nw;
     for (int iw = 1; iw <= wc.nw; ++iw) {
@@ -86,8 +95,8 @@ inline void attach_wake_cache(SolverState& st, const WakeCache& wc) {
 }
 
 inline void specal(SolverState& st) {
-    st.cosa = std::cos(st.alfa);
-    st.sina = std::sin(st.alfa);
+    st.cosa = fm::cos(st.alfa);
+    st.sina = fm::sin(st.alfa);
     for (int i = 1; i <= st.n; ++i) {
         st.gam[i]   =  st.cosa * st.gamu[i][0] + st.sina * st.gamu[i][1];
         st.gam_a[i] = -st.sina * st.gamu[i][0] + st.cosa * st.gamu[i][1];
@@ -140,8 +149,8 @@ inline void speccl(SolverState& st) {
     mrcl(st, st.clspec, st.minf_cl, st.reinf_cl);
     comset(st);
 
-    st.cosa = std::cos(st.alfa);
-    st.sina = std::sin(st.alfa);
+    st.cosa = fm::cos(st.alfa);
+    st.sina = fm::sin(st.alfa);
     for (int i = 1; i <= st.n; ++i) {
         st.gam[i]   =  st.cosa * st.gamu[i][0] + st.sina * st.gamu[i][1];
         st.gam_a[i] = -st.sina * st.gamu[i][0] + st.cosa * st.gamu[i][1];
@@ -152,8 +161,8 @@ inline void speccl(SolverState& st) {
     for (int ital = 1; ital <= 20; ++ital) {
         float dalfa = (st.clspec - st.cl) / st.cl_alf;
         st.alfa += dalfa;
-        st.cosa = std::cos(st.alfa);
-        st.sina = std::sin(st.alfa);
+        st.cosa = fm::cos(st.alfa);
+        st.sina = fm::sin(st.alfa);
         for (int i = 1; i <= st.n; ++i) {
             st.gam[i]   =  st.cosa * st.gamu[i][0] + st.sina * st.gamu[i][1];
             st.gam_a[i] = -st.sina * st.gamu[i][0] + st.cosa * st.gamu[i][1];
@@ -167,7 +176,7 @@ inline void speccl(SolverState& st) {
 }
 
 inline bool trchek_skip_mrchdu_cpu(SolverState& st) {
-    auto& b = st.bl;
+    auto& b = layer(st);
     float clmr = st.lalfa ? st.cl : st.clspec;
     float ma_c = 0.0f, re_c = 0.0f;
     mrcl(st, clmr, ma_c, re_c);
@@ -229,12 +238,82 @@ inline bool trchek_skip_mrchdu_cpu(SolverState& st) {
     return true;
 }
 
-inline int viscal(SolverState& st, const AirfoilData& af, int niter, const WakeCache* precomputed_wake = nullptr) {
-    constexpr float eps1 = 1.0e-4f;
+// Set the angle and its inviscid flow, and see what the last point left that still holds.
+inline void begin_alpha(SolverState& st, float alpha_deg) {
+#if XFOIL_STRICT // set here, because callers may have filled the state with the original init
+    st.gamm1 = st.gamma - 1.0f; // as XFOIL computes it: 0.39999998, not 0.4
+#endif
+    st.lalfa = true;
+    st.adeg = alpha_deg;
+    st.alfa = alpha_deg * DTOR_F;
+    if (XFOIL_STRICT && st.alfa_given) st.alfa = st.alfa_next;
+    st.qinf = 1.0f;
 
+#if XFOIL_STRICT
+    if (st.recalc) return; // XFOIL's "!" goes straight on iterating
+#endif
+    specal(st);
+    if (std::fabs(st.alfa - st.awake) > 1.0e-5f) st.lwake = false;
+    if (std::fabs(st.alfa - st.avisc) > 1.0e-5f) st.lvconv = false;
+    if (std::fabs(st.minf - st.mvisc) > 1.0e-5f) st.lvconv = false;
+}
+
+inline PolarPoint make_point(const SolverState& st, int iters) {
+    PolarPoint pt;
+    pt.alpha_deg = st.alfa / DTOR_F;
+    pt.cl        = st.cl;
+    pt.cd        = st.cd;
+    pt.cdp       = st.cd - st.cdf; // Note: XFOIL polar CDp = CD - CDF!
+    pt.cdf       = st.cdf;
+    pt.cm        = st.cm;
+    pt.top_xtr   = st.xoctr[0];
+    pt.bot_xtr   = st.xoctr[1];
+    pt.rmsbl     = st.rmsbl;
+    pt.iters     = iters;
+    pt.converged = st.lvconv;
+    return pt;
+}
+
+// XFOIL's rules for a sweep (ASEQ and CSEQ in xoper.f), used in strict mode only:
+// five more iterations per point, and stop after four unconverged points in a row.
+struct StrictSweep {
+    bool on;
+    int failed = 0;
+    // A single point is MIT's ALFA or CL command, which has no such rules.
+    explicit StrictSweep(const PolarConfig& cfg, bool sequence = true)
+        : on(cfg.strict && cfg.lvisc && sequence) {}
+    int itmax(int requested) const { return on ? requested + 5 : requested; }
+    bool stopped() const { return on && failed >= 4; }
+    void add(const PolarPoint& pt) { failed = pt.converged ? 0 : failed + 1; }
+    // A point that XFOIL would not have reached: not converged, zero iterations.
+    static PolarPoint not_run(float alpha_deg) {
+        PolarPoint pt;
+        pt.alpha_deg = alpha_deg;
+        return pt;
+    }
+};
+
+#ifndef XFOIL_DEVICE // from here on, the CPU only
+// XFOIL keeps very small numbers. The original solver has the processor round them to zero, and leaves it so on
+// its threads, so strict mode turns that off while it works and puts the setting back.
+struct KeepSmallNumbers {
+#if XFOIL_STRICT && (defined(__SSE2__) || defined(_M_X64))
+    unsigned before = _mm_getcsr();
+    KeepSmallNumbers() { _mm_setcsr(before & ~0x8040u); }
+    ~KeepSmallNumbers() { _mm_setcsr(before); }
+    KeepSmallNumbers(const KeepSmallNumbers&) = delete;
+    KeepSmallNumbers& operator=(const KeepSmallNumbers&) = delete;
+#else
+    KeepSmallNumbers() {}
+#endif
+};
+
+inline int viscal(SolverState& st, const AirfoilData& af, int niter, const WakeCache* precomputed_wake = nullptr) {
     WakeCache local_wc;
+    const bool new_wake = !st.lwake;
+    (void)new_wake;
     if (!st.lwake) {
-        if (precomputed_wake && std::fabs(precomputed_wake->alpha_rad - st.alfa) <= 1.0e-5f) {
+        if (precomputed_wake && std::fabs(precomputed_wake->alpha_rad - st.alfa) <= (XFOIL_STRICT ? 0.0f : 1.0e-5f)) {
             attach_wake_cache(st, *precomputed_wake);
         } else {
             build_wake_cache(af, st.alfa, st.waklen, local_wc);
@@ -262,11 +341,25 @@ inline int viscal(SolverState& st, const AirfoilData& af, int niter, const WakeC
         }
     }
 
+#if XFOIL_STRICT // XFOIL's BLSOLV at every iteration, with no shortcuts
+    if (!strict_start(st, new_wake)) return 0;
+    int done = 0;
+    while (done < niter) {
+        ++done;
+        const Strict r = strict_iteration(st);
+        if (r == Strict::does_not_fit) return done;
+        if (r == Strict::stands_still) done = niter;
+        if (r == Strict::converged) break;
+    }
+    strict_end(st);
+    return done;
+#else
     qiset(st);
 
     if (!st.lipan) {
         if (st.lblini) gamqv(st);
         stfind(st);
+        if (!layers_fit(st)) { layers_do_not_fit(st); return 0; }
         iblpan(st);
         xicalc(st);
         iblsys(st);
@@ -289,6 +382,7 @@ inline int viscal(SolverState& st, const AirfoilData& af, int niter, const WakeC
         cdcalc(st);
     }
 
+    constexpr float eps1 = 1.0e-4f;
     int iter_done = 0;
     float rms_prev1 = 1e9f, rms_prev2 = 1e9f;
     bool use_exact_blsolv = false;
@@ -339,7 +433,7 @@ inline int viscal(SolverState& st, const AirfoilData& af, int niter, const WakeC
 
         qvfue(st);
         gamqv(st);
-        stmove(st);
+        if (!stmove(st)) { layers_do_not_fit(st); return iter; }
         if (st.ist != st.schur.ist) st.schur.valid = false;
         clcalc(st);
         cdcalc(st);
@@ -362,25 +456,19 @@ inline int viscal(SolverState& st, const AirfoilData& af, int niter, const WakeC
     cpcalc(st.n + st.nw, st.qinv, st.qinf, st.minf, st.cpi);
     cpcalc(st.n + st.nw, st.qvis, st.qinf, st.minf, st.cpv);
     return iter_done;
+#endif
 }
 
 inline PolarPoint solve_alpha(SolverState& st, const AirfoilData& af, float alpha_deg, int itmax,
                               const WakeCache* precomputed_wake = nullptr) {
-    st.lalfa = true;
-    st.adeg = alpha_deg;
-    st.alfa = alpha_deg * DTOR_F;
-    st.qinf = 1.0f;
-
-    specal(st);
-    if (std::fabs(st.alfa - st.awake) > 1.0e-5f) st.lwake = false;
-    if (std::fabs(st.alfa - st.avisc) > 1.0e-5f) st.lvconv = false;
-    if (std::fabs(st.minf - st.mvisc) > 1.0e-5f) st.lvconv = false;
+    KeepSmallNumbers keep;
+    begin_alpha(st, alpha_deg);
 
     int iters = 0;
     if (st.lvisc) {
         bool was_warm = st.lblini;
         iters = viscal(st, af, itmax, precomputed_wake);
-        if (!st.lvconv && was_warm && !st.lblini && (!std::isfinite(st.rmsbl) || st.rmsbl > 1.0e8f)) {
+        if (!XFOIL_STRICT && !st.lvconv && was_warm && !st.lblini && (!std::isfinite(st.rmsbl) || st.rmsbl > 1.0e8f)) {
             // 1-time clean cold retry on warm-start blowup (matching GPU)
             specal(st);
             iters += viscal(st, af, itmax, precomputed_wake);
@@ -389,31 +477,29 @@ inline PolarPoint solve_alpha(SolverState& st, const AirfoilData& af, float alph
         st.lvconv = true;
     }
 
-    PolarPoint pt;
-    pt.alpha_deg = st.alfa / DTOR_F;
-    pt.cl        = st.cl;
-    pt.cd        = st.cd;
-    pt.cdp       = st.cd - st.cdf; // Note: XFOIL polar CDp = CD - CDF!
-    pt.cdf       = st.cdf;
-    pt.cm        = st.cm;
-    pt.top_xtr   = st.xoctr[0];
-    pt.bot_xtr   = st.xoctr[1];
-    pt.rmsbl     = st.rmsbl;
-    pt.iters     = iters;
-    pt.converged = st.lvconv;
-    return pt;
+    return make_point(st, iters);
 }
 
 inline PolarPoint solve_cl(SolverState& st, const AirfoilData& af, float cl_target, int itmax) {
-    st.lalfa = false;
+    KeepSmallNumbers keep;
+#if XFOIL_STRICT // set here, because callers may have filled the state with the original init
+    st.gamm1 = st.gamma - 1.0f; // as XFOIL computes it: 0.39999998, not 0.4
+#endif
+    st.lalfa = XFOIL_STRICT && st.cli_command;
     st.clspec = cl_target;
     st.qinf = 1.0f;
 
+#if XFOIL_STRICT
+    if (!st.recalc) {
+#endif
     speccl(st);
     if (std::fabs(st.alfa - st.awake) > 1.0e-5f) st.lwake = false;
     if (std::fabs(st.alfa - st.avisc) > 1.0e-5f) st.lvconv = false;
     if (std::fabs(st.minf - st.mvisc) > 1.0e-5f) st.lvconv = false;
-    specal(st);
+#if XFOIL_STRICT
+    }
+#endif
+    if (!(XFOIL_STRICT && st.cl_command)) specal(st);
 
     int iters = 0;
     if (st.lvisc) {
@@ -422,19 +508,7 @@ inline PolarPoint solve_cl(SolverState& st, const AirfoilData& af, float cl_targ
         st.lvconv = true;
     }
 
-    PolarPoint pt;
-    pt.alpha_deg = st.alfa / DTOR_F;
-    pt.cl        = st.cl;
-    pt.cd        = st.cd;
-    pt.cdp       = st.cd - st.cdf;
-    pt.cdf       = st.cdf;
-    pt.cm        = st.cm;
-    pt.top_xtr   = st.xoctr[0];
-    pt.bot_xtr   = st.xoctr[1];
-    pt.rmsbl     = st.rmsbl;
-    pt.iters     = iters;
-    pt.converged = st.lvconv;
-    return pt;
+    return make_point(st, iters);
 }
 
 inline std::vector<PolarPoint> solve_alpha_sequence(AirfoilData& af, const PolarConfig& cfg,
@@ -445,9 +519,12 @@ inline std::vector<PolarPoint> solve_alpha_sequence(AirfoilData& af, const Polar
     init_solver_state(st, af, cfg);
     std::vector<PolarPoint> out;
     out.reserve(alphas_deg.size());
+    StrictSweep sweep(cfg, alphas_deg.size() > 1);
     for (size_t k = 0; k < alphas_deg.size(); ++k) {
+        if (sweep.stopped()) { out.push_back(StrictSweep::not_run(alphas_deg[k])); continue; }
         const WakeCache* wc = (shared_wakes && k < shared_wakes->size()) ? &(*shared_wakes)[k] : nullptr;
-        out.push_back(solve_alpha(st, af, alphas_deg[k], cfg.itmax, wc));
+        out.push_back(solve_alpha(st, af, alphas_deg[k], sweep.itmax(cfg.itmax), wc));
+        sweep.add(out.back());
     }
     return out;
 }
@@ -478,6 +555,7 @@ solve_batch_cpu(std::vector<AirfoilData>& airfoils,
     #pragma omp parallel for schedule(dynamic) num_threads(nt)
 #endif
     for (int a = 0; a < n_af; ++a) {
+        KeepSmallNumbers keep;
         ensure_airfoil_inviscid(airfoils[a]);
     }
 
@@ -501,7 +579,11 @@ solve_batch_cpu(std::vector<AirfoilData>& airfoils,
         for (int j = 0; j < n_jobs; ++j) {
             const auto& job = jobs[j];
             job_wake_ids[j].resize(job.alphas_deg.size(), -1);
+#if XFOIL_STRICT // two wakes that differ at all are two wakes
+            int wk = static_cast<int>(xm::bits(job.cfg.waklen));
+#else
             int wk = static_cast<int>(std::lround(job.cfg.waklen * 1000.0f));
+#endif
             for (size_t k = 0; k < job.alphas_deg.size(); ++k) {
                 int ak = static_cast<int>(std::lround(job.alphas_deg[k] * 10000.0f));
                 WakeKey key{job.airfoil_idx, ak, wk};
@@ -522,6 +604,7 @@ solve_batch_cpu(std::vector<AirfoilData>& airfoils,
         #pragma omp parallel for schedule(dynamic) num_threads(nt)
 #endif
         for (int w = 0; w < n_wakes; ++w) {
+            KeepSmallNumbers keep;
             auto [af_idx, alpha_rad, wlen] = wake_specs[w];
             build_wake_cache(airfoils[af_idx], alpha_rad, wlen, wake_pool[w]);
         }
@@ -532,7 +615,7 @@ solve_batch_cpu(std::vector<AirfoilData>& airfoils,
     #pragma omp parallel num_threads(nt)
 #endif
     {
-#if defined(__SSE__) && defined(__SSE3__)
+#if defined(__SSE__) && defined(__SSE3__) && !XFOIL_STRICT
         _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
         _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
 #endif
@@ -544,9 +627,12 @@ solve_batch_cpu(std::vector<AirfoilData>& airfoils,
             init_solver_state(*st, af, job.cfg);
             auto& out = results[j];
             out.reserve(job.alphas_deg.size());
+            StrictSweep sweep(job.cfg, job.alphas_deg.size() > 1);
             for (size_t k = 0; k < job.alphas_deg.size(); ++k) {
+                if (sweep.stopped()) { out.push_back(StrictSweep::not_run(job.alphas_deg[k])); continue; }
                 const WakeCache* wc = share_wakes ? &wake_pool[job_wake_ids[j][k]] : nullptr;
-                out.push_back(solve_alpha(*st, af, job.alphas_deg[k], job.cfg.itmax, wc));
+                out.push_back(solve_alpha(*st, af, job.alphas_deg[k], sweep.itmax(job.cfg.itmax), wc));
+                sweep.add(out.back());
             }
         }
     }
@@ -568,7 +654,7 @@ inline void solve_cpu_subset(const std::vector<AirfoilData>& airfoils,
     #pragma omp parallel num_threads(nt)
 #endif
     {
-#if defined(__SSE__) && defined(__SSE3__)
+#if defined(__SSE__) && defined(__SSE3__) && !XFOIL_STRICT
         _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
         _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
 #endif
@@ -581,12 +667,16 @@ inline void solve_cpu_subset(const std::vector<AirfoilData>& airfoils,
             init_solver_state(*st, af, job.cfg);
             auto& out = results[oj];
             out.reserve(job.alphas_deg.size());
+            StrictSweep sweep(job.cfg, job.alphas_deg.size() > 1);
             for (size_t k = 0; k < job.alphas_deg.size(); ++k) {
-                out.push_back(solve_alpha(*st, af, job.alphas_deg[k], job.cfg.itmax, &wake_pool[job_wake_ids[oj][k]]));
+                if (sweep.stopped()) { out.push_back(StrictSweep::not_run(job.alphas_deg[k])); continue; }
+                out.push_back(solve_alpha(*st, af, job.alphas_deg[k], sweep.itmax(job.cfg.itmax), &wake_pool[job_wake_ids[oj][k]]));
+                sweep.add(out.back());
             }
         }
     }
 }
+#endif // XFOIL_DEVICE
 
 #ifdef XFOIL_COMPUTE_NS
 } // namespace XFOIL_COMPUTE_NS

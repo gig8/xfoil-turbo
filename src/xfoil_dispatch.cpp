@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <string>
 #include <thread>
+#include <utility>
 #ifdef _OPENMP
 #include <omp.h>
 #endif
@@ -56,9 +57,12 @@ const KernelOps* select_ops_once() {
 
 } // namespace
 
-const KernelOps& get_ops() {
+const KernelOps& get_ops(bool strict) {
     static const KernelOps* ops = select_ops_once();
-    return *ops;
+    // Strict mode is one source compiled for two widths. Neither fuses operations and both
+    // take sums in MIT's order, so its results do not depend on the CPU.
+    static const KernelOps* exact = ops == get_ops_base() ? get_ops_base_strict() : get_ops_avx2_strict();
+    return strict ? *exact : *ops;
 }
 
 const char* active_isa_name() {

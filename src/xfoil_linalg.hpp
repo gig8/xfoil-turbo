@@ -1,8 +1,13 @@
 #pragma once
+#include "xfoil_types.hpp"
 #include <cmath>
 #include <cstring>
 #include <algorithm>
 #include <cstdint>
+#include <vector>
+#if XFOIL_STRICT && !defined(XFOIL_DEVICE)
+#include "xfoil_wide.hpp"
+#endif
 
 #if defined(__AVX512F__) || defined(__AVX2__)
 #include <immintrin.h>
@@ -47,7 +52,8 @@ inline void gauss4(float z[5][6], float r[5]) {
         float amax = std::fabs(z[np][np]);
         for (int n = np1; n <= 4; ++n) {
             float v = std::fabs(z[n][np]);
-            if (v > amax) { amax = v; nx = n; }
+            // MIT's arithmetic IF also takes the row when the comparison is not a number.
+            if (XFOIL_STRICT ? !(v - amax <= 0.0f) : v > amax) { amax = v; nx = n; }
         }
         float pivot = 1.0f / z[nx][np];
         z[nx][np] = z[np][np];
@@ -79,7 +85,110 @@ inline void gauss4(float z[5][6], float r[5]) {
     }
 }
 
+#ifndef XFOIL_DEVICE
 // AVX-512 / scalar row-major rank-1 update: y[0..len-1] -= alpha * x[0..len-1]
+#if XFOIL_STRICT
+// XFOIL's LUDCMP: LU factors with each row weighed by its largest entry when picking the pivot.
+// a is n x n by rows, 0-based. The sums run in the order of the Fortran.
+inline void ludcmp(float* a, int n, int ld, int* indx) {
+    std::vector<float> vv(n), col(n);
+    const auto at = [&](int i, int j) -> float& { return a[static_cast<size_t>(i) * ld + j]; };
+    for (int i = 0; i < n; ++i) {
+        float aamax = 0.0f;
+        for (int j = 0; j < n; ++j) aamax = std::fmax(std::fabs(at(i, j)), aamax);
+        vv[i] = 1.0f / aamax;
+    }
+    for (int j = 0; j < n; ++j) {
+        for (int i = 0; i < n; ++i) col[i] = at(i, j); // the column being worked on
+        for (int i = 0; i < j; ++i) {
+            float sum = col[i];
+            for (int k = 0; k < i; ++k) sum = sum - at(i, k) * col[k];
+            col[i] = sum;
+        }
+        float aamax = 0.0f;
+        int imax = j;
+        for (int i = j; i < n; ++i) {
+            float sum = col[i];
+            for (int k = 0; k < j; ++k) sum = sum - at(i, k) * col[k];
+            col[i] = sum;
+            const float dum = vv[i] * std::fabs(sum);
+            if (dum >= aamax) { imax = i; aamax = dum; }
+        }
+        for (int i = 0; i < n; ++i) at(i, j) = col[i];
+        if (j != imax) {
+            for (int k = 0; k < n; ++k) std::swap(at(imax, k), at(j, k));
+            vv[imax] = vv[j];
+        }
+        indx[j] = imax;
+        if (j != n - 1) {
+            const float dum = 1.0f / at(j, j);
+            for (int i = j + 1; i < n; ++i) at(i, j) = at(i, j) * dum;
+        }
+    }
+}
+
+// XFOIL's BAKSUB for each of the nrhs columns of b (n rows, stored by rows).
+inline void baksub(const float* a, int n, int ld, const int* indx, float* b, int nrhs, int ldb) {
+    int c = 0;
+#ifdef XFOIL_WIDE
+    // Right-hand sides do not meet, so 16 are solved together. XFOIL passes over the zeros a column starts with.
+    // Taking off a multiple of zero gives the same number.
+    constexpr int R = 16 / Wide::N;
+    std::vector<float> xs(static_cast<size_t>(n) * 16);
+    const auto take_all = [&](Wide* sum, const float* row, int from, int to) {
+        for (int j = from; j < to; ++j) {
+            const Wide m = Wide::all(row[j]);
+            for (int k = 0; k < R; ++k) sum[k].take(m, Wide::load(&xs[static_cast<size_t>(j) * 16 + k * Wide::N]));
+        }
+    };
+    for (; c + 16 <= nrhs; c += 16) {
+        for (int i = 0; i < n; ++i) std::memcpy(&xs[static_cast<size_t>(i) * 16], b + static_cast<size_t>(i) * ldb + c, 16 * sizeof(float));
+        for (int i = 0; i < n; ++i) {
+            float *at = &xs[static_cast<size_t>(i) * 16], *from = &xs[static_cast<size_t>(indx[i]) * 16];
+            Wide sum[R];
+            for (int k = 0; k < R; ++k) sum[k] = Wide::load(from + k * Wide::N);
+            std::memmove(from, at, 16 * sizeof(float));
+            take_all(sum, a + static_cast<size_t>(i) * ld, 0, i);
+            for (int k = 0; k < R; ++k) sum[k].store(at + k * Wide::N);
+        }
+        for (int i = n - 1; i >= 0; --i) {
+            const float* row = a + static_cast<size_t>(i) * ld;
+            float* at = &xs[static_cast<size_t>(i) * 16];
+            Wide sum[R];
+            for (int k = 0; k < R; ++k) sum[k] = Wide::load(at + k * Wide::N);
+            take_all(sum, row, i + 1, n);
+            for (int k = 0; k < R; ++k) sum[k].over(row[i]).store(at + k * Wide::N);
+        }
+        for (int i = 0; i < n; ++i) std::memcpy(b + static_cast<size_t>(i) * ldb + c, &xs[static_cast<size_t>(i) * 16], 16 * sizeof(float));
+    }
+#endif
+    std::vector<float> x(n);
+    for (; c < nrhs; ++c) {
+        for (int i = 0; i < n; ++i) x[i] = b[static_cast<size_t>(i) * ldb + c];
+        int ii = -1;
+        for (int i = 0; i < n; ++i) {
+            const float* row = a + static_cast<size_t>(i) * ld;
+            const int ll = indx[i];
+            float sum = x[ll];
+            x[ll] = x[i];
+            if (ii >= 0) {
+                for (int j = ii; j < i; ++j) sum = sum - row[j] * x[j];
+            } else if (sum != 0.0f) {
+                ii = i;
+            }
+            x[i] = sum;
+        }
+        for (int i = n - 1; i >= 0; --i) {
+            const float* row = a + static_cast<size_t>(i) * ld;
+            float sum = x[i];
+            for (int j = i + 1; j < n; ++j) sum = sum - row[j] * x[j];
+            x[i] = sum / row[i];
+        }
+        for (int i = 0; i < n; ++i) b[static_cast<size_t>(i) * ldb + c] = x[i];
+    }
+}
+#endif
+
 inline void axpy_neg(float* __restrict y, const float* __restrict x, float alpha, int len) {
     int j = 0;
 #ifdef __AVX512F__
@@ -450,6 +559,7 @@ inline void gemm_add(int M, int N, int K,
         }
     }
 }
+#endif // XFOIL_DEVICE
 
 #ifdef XFOIL_COMPUTE_NS
 } // namespace XFOIL_COMPUTE_NS

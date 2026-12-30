@@ -108,7 +108,7 @@ inline GeomSummary geopar_summary(const AirfoilData& af, bool use_buffer = false
     float cvle = curv(sle, x, xp, y, yp, s, n);
     if (std::fabs(cvle) > 0.001f * (s[n] - s[1])) g.radle = 1.0f / cvle;
 
-    float ang1 = std::atan2(-yp[1], -xp[1]);
+    float ang1 = fm::atan2(-yp[1], -xp[1]);
     float ang2 = atanc(yp[n], xp[n], ang1);
     g.angte_deg = (ang2 - ang1) / DTOR_F;
 
@@ -146,6 +146,7 @@ inline void gdes_norm(AirfoilData& af, bool repanel = true, const PanelParams& p
     segspl(af.yb, af.ybp, af.sb, nb);
     af.lgamu = af.lqaij = af.ladij = false;
     if (repanel) pangen(af, pp);
+    else af.paneled = false;
 }
 
 // Scale buffer airfoil by (xfac, yfac) (exact xgdes.f SCAL)
@@ -168,6 +169,7 @@ inline void gdes_scale(AirfoilData& af, float xfac, float yfac,
     segspl(af.yb, af.ybp, af.sb, nb);
     af.lgamu = af.lqaij = af.ladij = false;
     if (repanel) pangen(af, pp);
+    else af.paneled = false;
 }
 
 // Rotate buffer airfoil clockwise by deg_cw degrees (exact xgdes.f ADEG / ROTATE)
@@ -176,7 +178,7 @@ inline void gdes_rotate(AirfoilData& af, float deg_cw,
     int nb = af.nb;
     if (nb < 3) return;
     float arad = deg_cw * DTOR_F;
-    float sa = std::sin(arad), ca = std::cos(arad);
+    float sa = fm::sin(arad), ca = fm::cos(arad);
     for (int i = 1; i <= nb; ++i) {
         float x0 = af.xb[i], y0 = af.yb[i];
         af.xb[i] =  x0 * ca + y0 * sa;
@@ -187,6 +189,7 @@ inline void gdes_rotate(AirfoilData& af, float deg_cw,
     segspl(af.yb, af.ybp, af.sb, nb);
     af.lgamu = af.lqaij = af.ladij = false;
     if (repanel) pangen(af, pp);
+    else af.paneled = false;
 }
 
 // Derotate buffer airfoil so chord line is horizontal (exact xgdes.f DERO)
@@ -201,7 +204,7 @@ inline float gdes_dero(AirfoilData& af, bool repanel = true, const PanelParams& 
     float yle = seval(af.sble, af.yb, af.ybp, af.sb, nb);
     float xte = 0.5f * (af.xb[1] + af.xb[nb]);
     float yte = 0.5f * (af.yb[1] + af.yb[nb]);
-    float adeg = std::atan2(yte - yle, xte - xle) / DTOR_F;
+    float adeg = fm::atan2(yte - yle, xte - xle) / DTOR_F;
     gdes_rotate(af, adeg, repanel, pp);
     return adeg;
 }
@@ -237,7 +240,7 @@ inline void gdes_lerad(AirfoilData& af, float rfac, float doc = 1.0f,
         float ybarop = (yopp - yle) * dxc - (xopp - xle) * dyc;
         float xoc = xbar / chord;
         float arg = std::min(xoc / doc, 15.0f);
-        float tfac = 1.0f - (1.0f - srfac) * std::exp(-arg);
+        float tfac = 1.0f - (1.0f - srfac) * fm::exp(-arg);
         float ybarct = 0.5f * (ybar + ybarop) + tfac * 0.5f * (ybar - ybarop);
         xnew[i] = xle + xbar * dxc - ybarct * dyc;
         ynew[i] = yle + ybarct * dxc + xbar * dyc;
@@ -248,6 +251,7 @@ inline void gdes_lerad(AirfoilData& af, float rfac, float doc = 1.0f,
     segspl(af.yb, af.ybp, af.sb, nb);
     af.lgamu = af.lqaij = af.ladij = false;
     if (repanel) pangen(af, pp);
+    else af.paneled = false;
 }
 
 // Scale thickness by tfac and camber by cfac (exact GDES TFAC / TSET)
@@ -289,6 +293,7 @@ inline void gdes_camb_thick(AirfoilData& af, float tfac, float cfac,
     segspl(af.yb, af.ybp, af.sb, nb);
     af.lgamu = af.lqaij = af.ladij = false;
     if (repanel) pangen(af, pp);
+    else af.paneled = false;
 }
 
 // Set target max thickness and/or camber directly (negative value keeps current)
@@ -443,8 +448,8 @@ inline void psilin_geolin(
     float& z_qdof0, float& z_qdof1, float& z_qdof2, float& z_qdof3)
 {
     const float seps = (s[n] - s[1]) * 1.0e-5f;
-    const float cosa = std::cos(alfa);
-    const float sina = std::sin(alfa);
+    const float cosa = fm::cos(alfa);
+    const float sina = fm::sin(alfa);
     for (int j = 1; j <= n; ++j) {
         dzdg[j] = 0.0f;
         dzdn[j] = 0.0f;
@@ -482,12 +487,12 @@ inline void psilin_geolin(
         float sgn = (io >= 1 && io <= n) ? 1.0f : (yy >= 0.0f ? 1.0f : -1.0f);
         float g1 = 0.0f, t1 = 0.0f, g2 = 0.0f, t2 = 0.0f;
         if (io != jo && rs1 > 0.0f) {
-            g1 = std::log(rs1);
-            t1 = std::atan2(sgn * x1, sgn * yy) + (0.5f - 0.5f * sgn) * PI_F;
+            g1 = fm::log(rs1);
+            t1 = fm::atan2(sgn * x1, sgn * yy) + (0.5f - 0.5f * sgn) * PI_F;
         }
         if (io != jp && rs2 > 0.0f) {
-            g2 = std::log(rs2);
-            t2 = std::atan2(sgn * x2, sgn * yy) + (0.5f - 0.5f * sgn) * PI_F;
+            g2 = fm::log(rs2);
+            t2 = fm::atan2(sgn * x2, sgn * yy) + (0.5f - 0.5f * sgn) * PI_F;
         }
 
         float x1i = sx * nxi + sy * nyi;
@@ -636,7 +641,7 @@ inline QdesResult qdes_mixed_inverse(
     ensure_airfoil_inviscid(af);
     const int n = af.n;
     const float alfa = alpha_deg * DTOR_F;
-    const float cosa = std::cos(alfa), sina = std::sin(alfa);
+    const float cosa = fm::cos(alfa), sina = fm::sin(alfa);
     const float qinf = 1.0f;
 
     std::vector<float> gam(n + 2, 0.0f), gam_a(n + 2, 0.0f);
@@ -658,8 +663,8 @@ inline QdesResult qdes_mixed_inverse(
         qf0[i] = 1.0f - fs;
         qf1[i] = fs;
         if (lcpxx) {
-            qf2[i] = std::exp(-5.0f * fs);
-            qf3[i] = std::exp(-5.0f * (1.0f - fs));
+            qf2[i] = fm::exp(-5.0f * fs);
+            qf3[i] = fm::exp(-5.0f * (1.0f - fs));
         }
         gam[i] = qspec_incomp[i] + qdof0 * qf0[i] + qdof1 * qf1[i] + qdof2 * qf2[i] + qdof3 * qf3[i];
     }
@@ -719,10 +724,10 @@ inline QdesResult qdes_mixed_inverse(
         if (af.sharp) {
             segspl(af.x, af.xp, af.s, n);
             segspl(af.y, af.yp, af.s, n);
-            float ag1 = std::atan2(-af.yp[1], -af.xp[1]);
+            float ag1 = fm::atan2(-af.yp[1], -af.xp[1]);
             float ag2 = atanc(af.yp[n], af.xp[n], ag1);
             float abis = 0.5f * (ag1 + ag2);
-            float cbis = std::cos(abis), sbis = std::sin(abis);
+            float cbis = fm::cos(abis), sbis = fm::sin(abis);
             float ds1 = std::sqrt((af.x[1] - af.x[2]) * (af.x[1] - af.x[2]) + (af.y[1] - af.y[2]) * (af.y[1] - af.y[2]));
             float ds2 = std::sqrt((af.x[n] - af.x[n - 1]) * (af.x[n] - af.x[n - 1]) + (af.y[n] - af.y[n - 1]) * (af.y[n] - af.y[n - 1]));
             float dsmin = std::min(ds1, ds2);
@@ -866,6 +871,7 @@ inline QdesResult qdes_mixed_inverse(
     ncalc(af.x, af.y, af.s, n, af.nx, af.ny);
     apcalc(af);
     af.lgamu = af.lqaij = af.ladij = false;
+    af.paneled = false;
     return res_out;
 }
 
@@ -919,7 +925,7 @@ struct MdesSession {
         for (int ic = 1; ic <= NC; ++ic) {
             wc[ic] = dwc * static_cast<double>(ic - 1);
             EIW(ic, 0) = cpx(1.0, 0.0);
-            EIW(ic, 1) = cpx(std::cos(wc[ic]), std::sin(wc[ic]));
+            EIW(ic, 1) = cpx(fm::cos(wc[ic]), fm::sin(wc[ic]));
         }
         for (int m = 2; m <= MC; ++m) {
             for (int ic = 1; ic <= NC; ++ic) {
@@ -962,10 +968,10 @@ struct MdesSession {
         int nic = ic2 - ic1 + 1;
 
         auto dzdw_at = [&](int ic) -> cpx {
-            double sinw = 2.0 * std::sin(0.5 * wc[ic]);
-            double sinwe = (sinw > 0.0) ? std::pow(sinw, 1.0 - agte) : 0.0;
+            double sinw = 2.0 * fm::sin(0.5 * wc[ic]);
+            double sinwe = (sinw > 0.0) ? fm::pow(sinw, 1.0 - agte) : 0.0;
             double hwc = 0.5 * (wc[ic] - pi) * (1.0 + agte) - 0.5 * pi;
-            return sinwe * std::exp(piq[ic] + cpx(0.0, hwc));
+            return sinwe * fm::exp(piq[ic] + cpx(0.0, hwc));
         };
         cpx dzdw1 = dzdw_at(ic1), dzdw2 = dzdw_at(ic2);
 
@@ -1007,10 +1013,10 @@ struct MdesSession {
         zc[1] = cpx(4.0, 0.0);
         for (int m = 1; m <= mtest; ++m) ZC_CN(1, m) = cpx(0.0, 0.0);
         auto dzdw_at = [&](int ic) -> cpx {
-            double sinw = 2.0 * std::sin(0.5 * wc[ic]);
-            double sinwe = (sinw > 0.0) ? std::pow(sinw, 1.0 - agte) : 0.0;
+            double sinw = 2.0 * fm::sin(0.5 * wc[ic]);
+            double sinwe = (sinw > 0.0) ? fm::pow(sinw, 1.0 - agte) : 0.0;
             double hwc = 0.5 * (wc[ic] - pi) * (1.0 + agte) - 0.5 * pi;
-            return sinwe * std::exp(piq[ic] + cpx(0.0, hwc));
+            return sinwe * fm::exp(piq[ic] + cpx(0.0, hwc));
         };
         cpx dzdw1 = dzdw_at(1);
         for (int ic = 2; ic <= NC; ++ic) {
@@ -1045,7 +1051,7 @@ struct MdesSession {
                 ZC_CN(ic, m) = chordz * ZC_CN(ic, m) / zte + zc_zte * zte_cn[m];
             }
         }
-        double qimoff = -std::imag(std::log(chordz / zte));
+        double qimoff = -std::imag(fm::log(chordz / zte));
         cn[0] -= cpx(0.0, qimoff);
         for (int ic = 1; ic <= NC; ++ic) zc[ic] += zleold;
     }
@@ -1054,9 +1060,9 @@ struct MdesSession {
         eiwset();
         const double pi = std::acos(-1.0);
         const int n = af.n;
-        agte = (std::atan2(static_cast<double>(af.xp[n]), -static_cast<double>(af.yp[n]))
-              - std::atan2(static_cast<double>(af.xp[1]), -static_cast<double>(af.yp[1]))) / pi - 1.0;
-        double ag0 = std::atan2(static_cast<double>(af.xp[1]), -static_cast<double>(af.yp[1]));
+        agte = (fm::atan2(static_cast<double>(af.xp[n]), -static_cast<double>(af.yp[n]))
+              - fm::atan2(static_cast<double>(af.xp[1]), -static_cast<double>(af.yp[1]))) / pi - 1.0;
+        double ag0 = fm::atan2(static_cast<double>(af.xp[1]), -static_cast<double>(af.yp[1]));
         double qim0 = ag0 + 0.5 * pi * (1.0 + agte);
 
         double xle = seval(af.sle, af.x, af.xp, af.s, n);
@@ -1072,11 +1078,11 @@ struct MdesSession {
 
         double wwt = 1.0 - 2.0 * dsdwle / tops;
         for (int ic = 1; ic <= (NC - 1) / 2 + 1; ++ic) {
-            sc[ic] = tops * (1.0 - std::cos(wwt * wc[ic])) / (1.0 - std::cos(wwt * pi));
+            sc[ic] = tops * (1.0 - fm::cos(wwt * wc[ic])) / (1.0 - fm::cos(wwt * pi));
         }
         wwt = 1.0 - 2.0 * dsdwle / bots;
         for (int ic = (NC - 1) / 2 + 2; ic <= NC; ++ic) {
-            sc[ic] = 1.0 - bots * (1.0 - std::cos(wwt * (wc[NC] - wc[ic]))) / (1.0 - std::cos(wwt * pi));
+            sc[ic] = 1.0 - bots * (1.0 - fm::cos(wwt * (wc[NC] - wc[ic]))) / (1.0 - fm::cos(wwt * pi));
         }
 
         for (int ipass = 0; ipass < 30; ++ipass) {
@@ -1084,7 +1090,7 @@ struct MdesSession {
                 float sic = af.s[1] + (af.s[n] - af.s[1]) * static_cast<float>(sc[ic]);
                 double dxds = deval(sic, af.x, af.xp, af.s, n);
                 double dyds = deval(sic, af.y, af.yp, af.s, n);
-                double qim = std::atan2(dxds, -dyds) - 0.5 * (wc[ic] - pi) * (1.0 + agte) - qim0;
+                double qim = fm::atan2(dxds, -dyds) - 0.5 * (wc[ic] - pi) * (1.0 + agte) - qim0;
                 piq[ic] = cpx(0.0, qim);
             }
             ftp();
@@ -1112,10 +1118,10 @@ struct MdesSession {
             scold[ic] = sc[ic];
             xcold[ic] = zc[ic].real();
             ycold[ic] = zc[ic].imag();
-            double sinw = 2.0 * std::sin(0.5 * wc[ic]);
-            double sinwe = (sinw > 0.0) ? std::pow(sinw, 1.0 - agte) : 0.0;
+            double sinw = 2.0 * fm::sin(0.5 * wc[ic]);
+            double sinwe = (sinw > 0.0) ? fm::pow(sinw, 1.0 - agte) : 0.0;
             double hwc = 0.5 * (wc[ic] - pi) * (1.0 + agte) - 0.5 * pi;
-            zcoldw[ic] = sinwe * std::exp(piq[ic] + cpx(0.0, hwc));
+            zcoldw[ic] = sinwe * fm::exp(piq[ic] + cpx(0.0, hwc));
         }
         qimold = cn[0].imag();
 
@@ -1135,11 +1141,11 @@ struct MdesSession {
         for (int ipass = 0; ipass < 10; ++ipass) {
             double alfcir = static_cast<double>(alfa) - cn[0].imag();
             for (int ic = 1; ic <= NC; ++ic) {
-                double eppp = std::exp(-piq[ic].real());
-                double sinw = 2.0 * std::sin(0.5 * wc[ic]);
-                double sinwe = (agte == 0.0) ? 1.0 : ((sinw > 0.0) ? std::pow(sinw, agte) : 0.0);
-                qcir[ic] = static_cast<float>(2.0 * std::cos(0.5 * wc[ic] - alfcir) * sinwe * eppp);
-                qc_a[ic] = 2.0 * std::sin(0.5 * wc[ic] - alfcir) * sinwe * eppp;
+                double eppp = fm::exp(-piq[ic].real());
+                double sinw = 2.0 * fm::sin(0.5 * wc[ic]);
+                double sinwe = (agte == 0.0) ? 1.0 : ((sinw > 0.0) ? fm::pow(sinw, agte) : 0.0);
+                qcir[ic] = static_cast<float>(2.0 * fm::cos(0.5 * wc[ic] - alfcir) * sinwe * eppp);
+                qc_a[ic] = 2.0 * fm::sin(0.5 * wc[ic] - alfcir) * sinwe * eppp;
                 scir[ic] = static_cast<float>(sc[ic]);
             }
 
@@ -1166,7 +1172,7 @@ struct MdesSession {
                 cft_a +=  0.5 * (cpa1 + cpa2) * dz;
                 cp1 = cp2; cpa1 = cpa2;
             }
-            cpx eia = std::exp(cpx(0.0, -static_cast<double>(alfa)));
+            cpx eia = fm::exp(cpx(0.0, -static_cast<double>(alfa)));
             cft   = cft * eia;
             cft_a = cft_a * eia + cft * cpx(0.0, -1.0);
             double clt = cft.real(), clt_a = cft_a.real();
@@ -1195,13 +1201,13 @@ struct MdesSession {
         double alfcir = 0.5 * (static_cast<double>(wcle) - pi);
 
         for (int ic = 2; ic <= NC - 1; ++ic) {
-            double cosw = 2.0 * std::cos(0.5 * wc[ic] - alfcir);
-            double sinw = 2.0 * std::sin(0.5 * wc[ic]);
-            double sinwe = std::pow(sinw, agte);
+            double cosw = 2.0 * fm::cos(0.5 * wc[ic] - alfcir);
+            double sinw = 2.0 * fm::sin(0.5 * wc[ic]);
+            double sinwe = fm::pow(sinw, agte);
             double pfun = (std::fabs(cosw) < 1.0e-4)
                         ? std::fabs(sinwe / static_cast<double>(qcw[ic]))
                         : std::fabs(cosw * sinwe / static_cast<double>(qc[ic]));
-            piq[ic] = cpx(std::log(std::max(1e-30, pfun)), 0.0);
+            piq[ic] = cpx(fm::log(std::max(1e-30, pfun)), 0.0);
         }
         piq[1]  = 3.0 * piq[2]      - 3.0 * piq[3]      + piq[4];
         piq[NC] = 3.0 * piq[NC - 1] - 3.0 * piq[NC - 2] + piq[NC - 3];
@@ -1220,8 +1226,8 @@ struct MdesSession {
         const double pi = std::acos(-1.0);
         for (int m = 0; m <= MC; ++m) {
             double freq = static_cast<double>(m) / static_cast<double>(MC);
-            double cwt = 0.5 * (1.0 + std::cos(pi * freq));
-            double cwtx = (ffilt > 0.0) ? std::pow(std::max(0.0, cwt), ffilt) : cwt;
+            double cwt = 0.5 * (1.0 + fm::cos(pi * freq));
+            double cwtx = (ffilt > 0.0) ? fm::pow(std::max(0.0, cwt), ffilt) : cwt;
             cn[m] *= cwtx;
         }
         piqsum();
@@ -1241,7 +1247,7 @@ struct MdesSession {
 
         double dx = xcold[2] - xcold[1];
         double dy = ycold[2] - ycold[1];
-        double qim0 = std::atan2(dx, -dy) + 0.5 * pi * (1.0 + agte);
+        double qim0 = fm::atan2(dx, -dy) + 0.5 * pi * (1.0 + agte);
         double qimoff = qim0 - cn[0].imag();
         cn[0] += cpx(0.0, qimoff);
 
@@ -1272,6 +1278,7 @@ struct MdesSession {
         segspl(af.yb, af.ybp, af.sb, af.nb);
         af.lgamu = af.lqaij = af.ladij = false;
         if (repanel) pangen(af, pp);
+        else af.paneled = false;
         return conv;
     }
 };

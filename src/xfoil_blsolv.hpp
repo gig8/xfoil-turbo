@@ -10,6 +10,7 @@ namespace XFOIL_COMPUTE_NS {
 // Mathematically & VACCEL-identically equivalent to XFOIL 6.99 xsolve.f BLSOLV,
 // reducing L2 traffic by ~16x (pivot panel fits in 12 KB L1 cache; trailing rows
 // stay in ZMM registers across all active pivot updates in the 16-station panel).
+#ifndef XFOIL_DEVICE
 inline void blsolv_avx512(int nsys, int ld, int ivte1, int ivz,
                           float va[][3][2], const float vb[][3][2], const float vz[3][2],
                           float* __restrict vm, float vdel[][3][2],
@@ -306,7 +307,11 @@ inline void blsolv_avx512(int nsys, int ld, int ivte1, int ivz,
         }
 
         // ===== 7b. TRAILING MATRIX UPDATE (Branchless ZMM Phase A + 8x32 AVX-512 SGEMM Phase B!) =====
+#if XFOIL_STRICT
+        if (kv_max >= nsys) continue; // with 16k+1 stations, the last one still has to be eliminated
+#else
         if (kv_max >= nsys) break;
+#endif
 
         // Pack all active trailing rows (where at least 1 of 16 VACCEL multipliers is non-zero)
         float* act_q[3 * IZX + 8];
@@ -466,6 +471,16 @@ inline void blsolv_avx512(int nsys, int ld, int ivte1, int ivz,
 #endif
     }
 
+#if XFOIL_STRICT // XFOIL's BLSOLV: one term at a time
+    for (int iv = nsys; iv >= 2; --iv) {
+        for (int l = 0; l < 2; ++l) {
+            const float t = vdel[iv][2][l];
+            for (int kv = iv - 1; kv >= 1; --kv) {
+                for (int k = 0; k < 3; ++k) vdel[kv][k][l] = vdel[kv][k][l] - vm[((kv - 1) * 3 + k) * ld + iv - 1] * t;
+            }
+        }
+    }
+#else
     // 8. Blocked 16-wide unit-stride AVX-512 Back-substitution (eliminates 768-byte column striding!)
     for (int iv_hi = nsys; iv_hi >= 2; iv_hi -= 16) {
         int iv_lo = std::max(2, iv_hi - 15);
@@ -523,6 +538,7 @@ inline void blsolv_avx512(int nsys, int ld, int ivte1, int ivz,
         }
 #endif
     }
+#endif
 }
 
 // Build / reuse 64-byte-aligned BL-system-ordered U_M matrix:
@@ -1781,6 +1797,7 @@ inline void update_bl(SolverState& st) {
         st.tstr[0][i1] = st.tstr[1][i2];
     }
 }
+#endif // XFOIL_DEVICE
 
 #ifdef XFOIL_COMPUTE_NS
 } // namespace XFOIL_COMPUTE_NS
