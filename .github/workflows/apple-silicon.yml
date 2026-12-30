@@ -1,0 +1,35 @@
+name: Apple Silicon
+on:
+  push:
+    branches: [test/apple-silicon-2]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      XFOIL_DISABLE_GPU: "1"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: This machine
+        run: |
+          uname -m; sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu; c++ --version
+          system_profiler SPDisplaysDataType | head -20
+      - name: Rounding and tiny numbers on the GPU
+        continue-on-error: true
+        run: swiftc -O tools/apple/metal_probe.swift -o probe && ./probe
+      - name: Build
+        run: |
+          cmake -B b -DCMAKE_BUILD_TYPE=Release
+          cmake --build b -j 3
+      - name: Same bits as XFOIL
+        run: |
+          python3 -m venv v && v/bin/pip -q install numpy pytest
+          XFOIL_TURBO_LIB=$(find "$PWD/b" -name 'libxfoil_turbo.dylib' | head -1) v/bin/python -m pytest -q tests/test_strict_mode.py
