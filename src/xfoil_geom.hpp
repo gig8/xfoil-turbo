@@ -5,6 +5,9 @@
 #include <cstdio>
 
 namespace xfoil {
+#if XFOIL_STRICT && defined(XFOIL_COMPUTE_NS) // the strict copy keeps its own version
+namespace XFOIL_COMPUTE_NS {
+#endif
 
 inline void lefind(float& sle, const float* x, const float* xp, const float* y, const float* yp, const float* s, int n) {
     float dseps = (s[n] - s[1]) * 1.0e-5f;
@@ -81,9 +84,9 @@ inline void apcalc(AirfoilData& af) {
         float sx = af.x[i + 1] - af.x[i];
         float sy = af.y[i + 1] - af.y[i];
         if (sx == 0.0f && sy == 0.0f) {
-            af.apanel[i] = std::atan2(-af.ny[i], -af.nx[i]);
+            af.apanel[i] = fm::atan2(-af.ny[i], -af.nx[i]);
         } else {
-            af.apanel[i] = std::atan2(sx, -sy);
+            af.apanel[i] = fm::atan2(sx, -sy);
         }
     }
     if (af.sharp) {
@@ -91,7 +94,7 @@ inline void apcalc(AirfoilData& af) {
     } else {
         float sx = af.x[1] - af.x[n];
         float sy = af.y[1] - af.y[n];
-        af.apanel[n] = std::atan2(-sx, sy) + PI_F;
+        af.apanel[n] = fm::atan2(-sx, sy) + PI_F;
     }
 }
 
@@ -119,6 +122,14 @@ inline void pangen(AirfoilData& af, const PanelParams& pp = PanelParams{}) {
     scalc(af.xb, af.yb, af.sb, nb);
     segspl(af.xb, af.xbp, af.sb, nb);
     segspl(af.yb, af.ybp, af.sb, nb);
+
+    // Each corner (double point) adds a node below, so leave room for them.
+    int corners = 0;
+    for (int ib = 1; ib < nb; ++ib) corners += af.sb[ib] == af.sb[ib + 1] && af.sb[ib] < af.sb[nb];
+    if (n + corners > IQX) {
+        n = std::max(20, IQX - corners);
+        std::fprintf(stderr, "%d corners leave room for %d of the %d panel nodes requested.\n", corners, n, pp.npan);
+    }
 
     float sbref = 0.5f * (af.sb[nb] - af.sb[1]);
 
@@ -260,7 +271,7 @@ inline void pangen(AirfoilData& af, const PanelParams& pp = PanelParams{}) {
         }
         snew[nn] = af.sb[nb];
     } else {
-        int nfrac1 = (n * ible) / nb;
+        int nfrac1 = std::max(1, (n * ible) / nb); // 0 would index before the array
         nn1 = ipfac * (nfrac1 - 1) + 1;
         float dsavg1 = (af.sble - af.sb[1]) / (static_cast<float>(nn1 - 2) + rtf);
         snew[1] = af.sb[1];
@@ -353,7 +364,7 @@ inline void pangen(AirfoilData& af, const PanelParams& pp = PanelParams{}) {
     }
 
     // Check for corners (double points) in buffer airfoil
-    for (int ib = 1; ib <= nb - 1; ++ib) {
+    for (int ib = 1; ib <= nb - 1 && n < IQX; ++ib) {
         if (af.sb[ib] == af.sb[ib + 1]) {
             float xbcorn = af.xb[ib];
             float ybcorn = af.yb[ib];
@@ -409,6 +420,8 @@ inline void pangen(AirfoilData& af, const PanelParams& pp = PanelParams{}) {
     tecalc(af);
     ncalc(af.x, af.y, af.s, n, af.nx, af.ny);
     apcalc(af);
+    af.paneled = true;
+    af.panel_params = pp;
 }
 
 inline bool generate_naca(AirfoilData& af, int ides, const PanelParams& pp = PanelParams{}) {
@@ -429,14 +442,19 @@ inline bool generate_naca(AirfoilData& af, int ides, const PanelParams& pp = Pan
         for (int i = 1; i <= nside; ++i) {
             float frac = static_cast<float>(i - 1) / static_cast<float>(nside - 1);
             if (i == nside) xx[i] = 1.0f;
-            else xx[i] = 1.0f - anp * frac * std::pow(1.0f - frac, an) - std::pow(1.0f - frac, anp);
+            else xx[i] = 1.0f - anp * frac * fm::pow(1.0f - frac, an) - fm::pow(1.0f - frac, anp);
 
             float xi = xx[i];
+#if XFOIL_STRICT // XFOIL takes the powers first
+            const float x2 = xi * xi, x3 = x2 * xi, x4 = x2 * x2;
+            yt[i] = (0.29690f * std::sqrt(xi) - 0.12600f * xi - 0.35160f * x2 + 0.28430f * x3 - 0.10150f * x4) * t / 0.20f;
+#else
             yt[i] = (0.29690f * std::sqrt(xi)
                    - 0.12600f * xi
                    - 0.35160f * xi * xi
                    + 0.28430f * xi * xi * xi
                    - 0.10150f * xi * xi * xi * xi) * t / 0.20f;
+#endif
             if (xi < p) {
                 yc[i] = (m / (p * p)) * (2.0f * p * xi - xi * xi);
             } else {
@@ -471,19 +489,30 @@ inline bool generate_naca(AirfoilData& af, int ides, const PanelParams& pp = Pan
         for (int i = 1; i <= nside; ++i) {
             float frac = static_cast<float>(i - 1) / static_cast<float>(nside - 1);
             if (i == nside) xx[i] = 1.0f;
-            else xx[i] = 1.0f - anp * frac * std::pow(1.0f - frac, an) - std::pow(1.0f - frac, anp);
+            else xx[i] = 1.0f - anp * frac * fm::pow(1.0f - frac, an) - fm::pow(1.0f - frac, anp);
 
             float xi = xx[i];
+#if XFOIL_STRICT // XFOIL takes the powers first
+            const float x2 = xi * xi, x3 = x2 * xi, x4 = x2 * x2;
+            yt[i] = (0.29690f * std::sqrt(xi) - 0.12600f * xi - 0.35160f * x2 + 0.28430f * x3 - 0.10150f * x4) * t / 0.20f;
+#else
             yt[i] = (0.29690f * std::sqrt(xi)
                    - 0.12600f * xi
                    - 0.35160f * xi * xi
                    + 0.28430f * xi * xi * xi
                    - 0.10150f * xi * xi * xi * xi) * t / 0.20f;
+#endif
             if (!reflex) {
                 if (xi < m) {
+#if XFOIL_STRICT
+                    yc[i] = (c / 6.0f) * (x3 - 3.0f * m * x2 + m * m * (3.0f - m) * xi);
+                } else {
+                    yc[i] = (c / 6.0f) * (m * m * m) * (1.0f - xi);
+#else
                     yc[i] = (c / 6.0f) * (xi * xi * xi - 3.0f * m * xi * xi + m * m * (3.0f - m) * xi);
                 } else {
                     yc[i] = (c / 6.0f) * m * m * m * (1.0f - xi);
+#endif
                 }
             } else {
                 float om = 1.0f - m;
@@ -521,6 +550,8 @@ inline bool generate_naca(AirfoilData& af, int ides, const PanelParams& pp = Pan
     af.ybf = 0.0f;
     af.lbflap = false;
     af.lflap = false;
+    af.naca = ides;
+    af.naca_mark = buffer_mark(af);
 
     pangen(af, pp);
     return true;
@@ -542,6 +573,7 @@ inline bool load_airfoil_points(AirfoilData& af, const float* x_in, const float*
         int ip = (i == af.nb) ? 1 : i + 1;
         area += 0.5f * (af.yb[i] + af.yb[ip]) * (af.xb[i] - af.xb[ip]);
     }
+    af.lclock = area < 0.0f;
     if (area < 0.0f) {
         for (int i = 1; i <= af.nb / 2; ++i) {
             std::swap(af.xb[i], af.xb[af.nb - i + 1]);
@@ -554,7 +586,12 @@ inline bool load_airfoil_points(AirfoilData& af, const float* x_in, const float*
     segspl(af.yb, af.ybp, af.sb, af.nb);
     if (do_pane) {
         pangen(af, pp);
+    } else if (af.nb > IQX) { // more points than panel nodes fit: XFOIL asks for PANE here
+        std::fprintf(stderr, "%s has %d points, more than the %d panel limit. Paneling it with %d nodes.\n",
+                     name.c_str(), af.nb, IQX, pp.npan);
+        pangen(af, pp);
     } else {
+        af.paneled = false;
         af.n = af.nb;
         for (int i = 1; i <= af.n; ++i) {
             af.x[i] = af.xb[i];
@@ -759,7 +796,7 @@ inline bool inside_airfoil(const float* x, const float* y, int n, float xf, floa
         float xb1 = x[i] - xf, yb1 = y[i] - yf;
         float xb2 = x[ip] - xf, yb2 = y[ip] - yf;
         float dif = (xb1 * xb1 + yb1 * yb1) * (xb2 * xb2 + yb2 * yb2);
-        if (dif == 0.0f) return true;
+        if (!XFOIL_STRICT && dif == 0.0f) return true; // XFOIL divides 0/0 here, and so calls such a point outside
         angle += (xb1 * yb2 - yb1 * xb2) / std::sqrt(dif);
     }
     return std::fabs(angle) > 1.0f;
@@ -770,7 +807,7 @@ inline void flap_sss(float ss, float& s1, float& s2, float del, float xbf, float
                      const float* x, const float* xp, const float* y, const float* yp, const float* s, int n, int iside) {
     const float eps = 1.0e-5f;
     float stot = std::fabs(s[n] - s[1]);
-    float sind = std::sin(0.5f * std::fabs(del));
+    float sind = fm::sin(0.5f * std::fabs(del));
     float ssgn = (iside == 1) ? -1.0f : 1.0f;
 
     float sx0 = seval(ss, x, xp, s, n) - xbf;
@@ -839,12 +876,15 @@ inline void flap_sss(float ss, float& s1, float& s2, float del, float xbf, float
 }
 
 // Exact port of GDES FLAP (deflects buffer airfoil and repanels if requested)
-inline void gdes_flap(AirfoilData& af, float xhinge, float yhinge, float deg_down,
+// Returns false, with the airfoil unchanged, when the new points would not fit.
+inline bool gdes_flap(AirfoilData& af, float xhinge, float yhinge, float deg_down,
                       bool repanel = true, const PanelParams& pp = PanelParams{}) {
     int& nb = af.nb;
+#if !XFOIL_STRICT // XFOIL works from the splines it has
     scalc(af.xb, af.yb, af.sb, nb);
     segspl(af.xb, af.xbp, af.sb, nb);
     segspl(af.yb, af.ybp, af.sb, nb);
+#endif
 
     float xbf = xhinge, ybf = yhinge;
     float tops = af.sb[1] + (af.xb[1] - xbf);
@@ -852,8 +892,12 @@ inline void gdes_flap(AirfoilData& af, float xhinge, float yhinge, float deg_dow
     sinvrt(tops, xbf, af.xb, af.xbp, af.sb, nb);
     sinvrt(bots, xbf, af.xb, af.xbp, af.sb, nb);
 
+#if XFOIL_STRICT
+    float rdef = deg_down * PI_F / 180.0f;
+#else
     float rdef = deg_down * DTOR_F;
-    if (rdef == 0.0f) return;
+#endif
+    if (rdef == 0.0f) return true;
 
     bool insid = inside_airfoil(af.xb, af.yb, nb, xbf, ybf);
     float atop = 0.0f, abot = 0.0f;
@@ -943,7 +987,16 @@ inline void gdes_flap(AirfoilData& af, float xhinge, float yhinge, float deg_dow
         }
     }
 
-    float sind = std::sin(rdef), cosd = std::cos(rdef);
+    // Count the points before anything moves. A hinge far outside the airfoil asks for very many.
+    auto arc_points = [&](float x, float y) {
+        const float dsnew = std::fabs(rdef) * std::sqrt((x - xbf) * (x - xbf) + (y - ybf) * (y - ybf));
+        return 1.5f * dsnew / dsavg + 1.0f;
+    };
+    const float added = (atop == 0.0f ? arc_points(xt1, yt1) : 3.0f) + (abot == 0.0f ? arc_points(xb1, yb1) : 3.0f);
+    const int removed = std::max(it1 - it2 - 1, 0) + std::max(ib2 - ib1 - 1, 0);
+    if (!(static_cast<float>(nb - removed) + added <= static_cast<float>(IBX))) return false; // also when not a number
+
+    float sind = fm::sin(rdef), cosd = fm::cos(rdef);
     for (int i = 1; i <= nb; ++i) {
         if (i >= it1 && i <= ib1) continue;
         float xbar = af.xb[i] - xbf;
@@ -981,7 +1034,7 @@ inline void gdes_flap(AirfoilData& af, float xhinge, float yhinge, float deg_dow
             float xbar = xt1 - xbf, ybar = yt1 - ybf;
             for (int ip = 1; ip <= npadd; ++ip) {
                 float ang = dang * (static_cast<float>(ip) - 0.5f);
-                float ca = std::cos(ang), sa = std::sin(ang);
+                float ca = fm::cos(ang), sa = fm::sin(ang);
                 af.xb[it1 - ip] = xbf + xbar * ca + ybar * sa;
                 af.yb[it1 - ip] = ybf - xbar * sa + ybar * ca;
             }
@@ -1017,7 +1070,7 @@ inline void gdes_flap(AirfoilData& af, float xhinge, float yhinge, float deg_dow
             float xbar = xb1 - xbf, ybar = yb1 - ybf;
             for (int ip = 1; ip <= npadd; ++ip) {
                 float ang = dang * (static_cast<float>(ip) - 0.5f);
-                float ca = std::cos(ang), sa = std::sin(ang);
+                float ca = fm::cos(ang), sa = fm::sin(ang);
                 af.xb[ib1 + ip] = xbf + xbar * ca + ybar * sa;
                 af.yb[ib1 + ip] = ybf - xbar * sa + ybar * ca;
             }
@@ -1049,6 +1102,8 @@ inline void gdes_flap(AirfoilData& af, float xhinge, float yhinge, float deg_dow
     segspl(af.xb, af.xbp, af.sb, nb);
     segspl(af.yb, af.ybp, af.sb, nb);
     if (repanel) pangen(af, pp);
+    else af.paneled = false;
+    return true;
 }
 
 // Modify trailing edge gap (GDES TGAP)
@@ -1073,12 +1128,13 @@ inline void gdes_tgap(AirfoilData& af, float doc, float blend_dist = 0.8f,
     for (int i = 1; i <= nb; ++i) {
         float xoc = ((af.xb[i] - xle) * (xte - xle) + (af.yb[i] - yle) * (yte - yle)) / (chord * chord);
         float arg = std::min(std::max((1.0f - xoc) * (1.0f / b - 1.0f), 0.0f), 15.0f);
-        float tfac = xoc * std::exp(-arg);
+        float tfac = xoc * fm::exp(-arg);
         float sgn = (af.sb[i] < af.sble) ? 0.5f : -0.5f;
         af.xb[i] += sgn * dgap * tfac * dxn;
         af.yb[i] += sgn * dgap * tfac * dyn;
     }
     if (repanel) pangen(af, pp);
+    else af.paneled = false;
 }
 
 // Exact port of GDES CADD / AREFINE from xgdes.f / xgeom.f
@@ -1100,7 +1156,7 @@ inline int gdes_cadd(AirfoilData& af, float atol_deg = -1.0f, int ispl = 1,
         float dxp = af.xb[i + 1] - af.xb[i], dyp = af.yb[i + 1] - af.yb[i];
         float crsp = dxm * dyp - dym * dxp;
         float dotp = dxm * dxp + dym * dyp;
-        float aseg = (crsp == 0.0f && dotp == 0.0f) ? 0.0f : std::atan2(crsp, dotp);
+        float aseg = (crsp == 0.0f && dotp == 0.0f) ? 0.0f : fm::atan2(crsp, dotp);
         amax = std::max(amax, std::fabs(aseg) / DTOR_F);
     }
     if (atol_deg < 0.0f) atol_deg = 0.5f * amax;
@@ -1130,7 +1186,7 @@ inline int gdes_cadd(AirfoilData& af, float atol_deg = -1.0f, int ispl = 1,
         float dxp = af.xb[i + 1] - af.xb[i], dyp = af.yb[i + 1] - af.yb[i];
         float crsp = dxm * dyp - dym * dxp;
         float dotp = dxm * dxp + dym * dyp;
-        float aseg = (crsp == 0.0f && dotp == 0.0f) ? 0.0f : std::atan2(crsp, dotp);
+        float aseg = (crsp == 0.0f && dotp == 0.0f) ? 0.0f : fm::atan2(crsp, dotp);
         bool lref = std::fabs(aseg) > atolr;
 
         if (lref) {
@@ -1169,7 +1225,11 @@ inline int gdes_cadd(AirfoilData& af, float atol_deg = -1.0f, int ispl = 1,
     segspl(af.yb, af.ybp, af.sb, af.nb);
     af.lgamu = af.lqaij = af.ladij = false;
     if (repanel) pangen(af, pp);
+    else af.paneled = false;
     return added;
 }
 
+#if XFOIL_STRICT && defined(XFOIL_COMPUTE_NS)
+} // namespace XFOIL_COMPUTE_NS
+#endif
 } // namespace xfoil

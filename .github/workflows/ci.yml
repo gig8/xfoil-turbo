@@ -83,10 +83,13 @@ jobs:
           python -I tests/run_notebook.py
       - name: Wrapper and CLI features with optional live reference checks
         run: |
-          python -m pytest -q -rs tests/test_python_api.py \
+          python -m pytest -q -rs tests/test_python_api.py tests/test_array_limits.py \
             tests/test_release_regression.py::test_new_features_and_fallbacks \
             tests/test_release_regression.py::test_live_fmom \
             tests/test_release_regression.py::test_diverse_airfoils_vs_mit
+      - if: runner.os == 'Linux'
+        name: Compare the windows-6.99 mode with stored XFOIL results
+        run: python -m pytest -q -rs tests/test_strict_mode.py
       - name: Check AVX2 dispatch on a CPU without AVX-512
         if: runner.os == 'Linux'
         env:

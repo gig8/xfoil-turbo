@@ -95,6 +95,35 @@ if(_XFOIL_CAN_DISPATCH)
     )
 endif()
 
+# Strict mode: one source for every processor and compiler. Each operation is rounded on its
+# own, as in XFOIL's default x86-64 build, so no fused multiply-add. Where the CPU is chosen
+# at run time it is also compiled for AVX2, which changes the speed and not the results: there the
+# fused operations that the math functions ask for are single instructions.
+function(_xfoil_strict_copy tgt src)
+    add_library(${tgt} OBJECT ${src})
+    target_include_directories(${tgt} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_definitions(${tgt} PRIVATE ${XFOIL_COMMON_DEFINES})
+    set_target_properties(${tgt} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(${tgt} PRIVATE -O3 -ffp-contract=off ${ARGN})
+    elseif(MSVC)
+        target_compile_options(${tgt} PRIVATE /O2 /fp:precise)
+    endif()
+    if(MINGW)
+        target_compile_options(${tgt} PRIVATE -fopenmp)
+    elseif(OpenMP_CXX_FOUND)
+        target_link_libraries(${tgt} PRIVATE OpenMP::OpenMP_CXX)
+    endif()
+endfunction()
+if(_XFOIL_CAN_DISPATCH)
+    _xfoil_strict_copy(xfoil_k_strict src/xfoil_kernels_base_strict.cpp -march=x86-64 -mno-avx -mno-avx2 -mno-fma)
+    _xfoil_strict_copy(xfoil_k_strict_avx2 src/xfoil_kernels_avx2_strict.cpp -fvisibility=hidden -fvisibility-inlines-hidden -march=x86-64 -mavx2 -mfma ${_MINGW_UNALIGNED_FLAG})
+    list(APPEND XFOIL_CORE_OBJECTS $<TARGET_OBJECTS:xfoil_k_strict> $<TARGET_OBJECTS:xfoil_k_strict_avx2>) # the baseline first, as above
+else()
+    _xfoil_strict_copy(xfoil_k_strict src/xfoil_kernels_base_strict.cpp)
+    list(APPEND XFOIL_CORE_OBJECTS $<TARGET_OBJECTS:xfoil_k_strict>)
+endif()
+
 if(_XFOIL_USE_EMBEDDED)
     add_library(xfoil_cuda_emb OBJECT src/xfoil_cuda_embedded.cpp)
     target_include_directories(xfoil_cuda_emb PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -168,6 +197,14 @@ if(XFOIL_BUILD_TESTS)
     set_target_properties(verify_gpu PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 endif()
 
+# Strict mode's GPU kernels include the solver's own headers and are compiled on first use, like the original ones.
+# The same list is in src/xfoil_cuda_strict.hpp.
+set(XFOIL_STRICT_CUDA_FILES)
+foreach(name cuda_strict.cuh cuda_std.hpp cuda_strict_abi.hpp types.hpp math_strict.hpp spline.hpp linalg.hpp panel.hpp bl.hpp
+        closures_strict.hpp blsys_strict.hpp blsolv.hpp march_strict.hpp iterate_strict.hpp solver.hpp)
+    list(APPEND XFOIL_STRICT_CUDA_FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/xfoil_${name}")
+endforeach()
+
 # Install layout: wheel staging installs ONLY the shared library + .cuh into XFOIL_INSTALL_PYTHON_DIR;
 # standard CMake installs lib, bin, and share/xfoil-turbo/src.
 if(XFOIL_INSTALL_PYTHON_DIR)
@@ -175,7 +212,7 @@ if(XFOIL_INSTALL_PYTHON_DIR)
         RUNTIME DESTINATION "${XFOIL_INSTALL_PYTHON_DIR}"
         LIBRARY DESTINATION "${XFOIL_INSTALL_PYTHON_DIR}"
     )
-    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/xfoil_cuda_kernels.cuh"
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/xfoil_cuda_kernels.cuh" ${XFOIL_STRICT_CUDA_FILES}
         DESTINATION "${XFOIL_INSTALL_PYTHON_DIR}"
     )
 else()
@@ -187,7 +224,7 @@ else()
     install(TARGETS xfoil_turbo
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
     )
-    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/xfoil_cuda_kernels.cuh"
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/xfoil_cuda_kernels.cuh" ${XFOIL_STRICT_CUDA_FILES}
         DESTINATION "${CMAKE_INSTALL_DATADIR}/xfoil-turbo/src"
     )
 endif()

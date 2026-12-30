@@ -8,9 +8,11 @@ namespace dispatch {
 
 namespace {
 void ensure_airfoil_inviscid_base_impl(AirfoilData& af) {
+    xfoil::isa_base::KeepSmallNumbers keep;
     xfoil::isa_base::ensure_airfoil_inviscid(af);
 }
 void build_wake_cache_base_impl(const AirfoilData& af, float alpha_rad, float waklen, WakeCache& wc) {
+    xfoil::isa_base::KeepSmallNumbers keep;
     xfoil::isa_base::build_wake_cache(af, alpha_rad, waklen, wc);
 }
 PolarPoint solve_alpha_base_impl(SolverState& st, const AirfoilData& af, float alpha_deg, int itmax, const WakeCache* wc) {

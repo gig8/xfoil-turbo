@@ -8,9 +8,11 @@ namespace dispatch {
 
 namespace {
 void ensure_airfoil_inviscid_avx2_impl(AirfoilData& af) {
+    xfoil::isa_avx2::KeepSmallNumbers keep;
     xfoil::isa_avx2::ensure_airfoil_inviscid(af);
 }
 void build_wake_cache_avx2_impl(const AirfoilData& af, float alpha_rad, float waklen, WakeCache& wc) {
+    xfoil::isa_avx2::KeepSmallNumbers keep;
     xfoil::isa_avx2::build_wake_cache(af, alpha_rad, waklen, wc);
 }
 PolarPoint solve_alpha_avx2_impl(SolverState& st, const AirfoilData& af, float alpha_deg, int itmax, const WakeCache* wc) {

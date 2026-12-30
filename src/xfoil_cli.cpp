@@ -1,8 +1,6 @@
 #include "xfoil_inverse.hpp"
 #include "xfoil_cuda.hpp"
-#ifdef XFOIL_USE_DISPATCH
 #include "xfoil_dispatch.hpp"
-#endif
 
 #include <algorithm>
 #include <cctype>
@@ -33,27 +31,25 @@ inline void cli_ensure_inviscid(AirfoilData& af) {
 
 inline PolarPoint cli_solve_alpha(SolverState& st, const AirfoilData& af, float a, int itmax) {
 #ifdef XFOIL_USE_DISPATCH
-    return xfoil::dispatch::get_ops().solve_alpha(st, af, a, itmax, nullptr);
+    return xfoil::dispatch::get_ops(st.strict).solve_alpha(st, af, a, itmax, nullptr);
 #else
+    if (st.strict) return xfoil::dispatch::strict_ops().solve_alpha(st, af, a, itmax, nullptr);
     return solve_alpha(st, af, a, itmax);
 #endif
 }
 
 inline PolarPoint cli_solve_cl(SolverState& st, const AirfoilData& af, float cl, int itmax) {
 #ifdef XFOIL_USE_DISPATCH
-    return xfoil::dispatch::get_ops().solve_cl(st, af, cl, itmax);
+    return xfoil::dispatch::get_ops(st.strict).solve_cl(st, af, cl, itmax);
 #else
+    if (st.strict) return xfoil::dispatch::strict_ops().solve_cl(st, af, cl, itmax);
     return solve_cl(st, af, cl, itmax);
 #endif
 }
 
 inline std::vector<std::vector<PolarPoint>>
 cli_solve_batch_cpu(std::vector<AirfoilData>& airfoils, const std::vector<PolarJob>& jobs, int threads) {
-#ifdef XFOIL_USE_DISPATCH
-    return xfoil::dispatch::get_ops().solve_batch_cpu(airfoils, jobs, threads, true);
-#else
-    return solve_batch_cpu(airfoils, jobs, threads, true);
-#endif
+    return cuda::cuda_solve_batch_cpu(airfoils, jobs, threads, true);
 }
 
 inline const char* cli_isa_name() {
@@ -124,6 +120,7 @@ void copy_buffer_to_current(AirfoilData& af) {
         af.x[i] = af.xb[i];
         af.y[i] = af.yb[i];
     }
+    af.paneled = false;
     scalc(af.x, af.y, af.s, af.n);
     segspl(af.x, af.xp, af.s, af.n);
     segspl(af.y, af.yp, af.s, af.n);
@@ -284,7 +281,7 @@ void run_gdes(std::istream& in, AirfoilData& af, const PanelParams& pp, bool& ge
                 }
                 if (read_line(in, line)) { auto v = parse_floats(line); if (!v.empty()) deg = v[0]; }
             }
-            gdes_flap(af, xh, yh, deg, false, pp);
+            if (!gdes_flap(af, xh, yh, deg, false, pp)) std::printf("Too many points. Airfoil unchanged.\n");
             buf_changed = true;
         } else if (cmd.rfind("TGAP", 0) == 0) {
             float doc = 0.0f, blend = 0.8f;
@@ -482,23 +479,50 @@ void run_vpar(std::istream& in, PolarConfig& cfg, SolverState& st) {
     }
 }
 
+#include "xfoil_cli_strict.hpp"
+
 void run_oper(std::istream& in, AirfoilData& af, PolarConfig& cfg,
-              SolverState& st, bool& state_ready, bool& geom_dirty) {
+              SolverState& st, bool& state_ready, bool& geom_dirty, StrictSession* strict = nullptr) {
+    static std::unique_ptr<AirfoilData> own; // strict mode's copy of the airfoil, kept with the solver state
+    auto geo = [&]() -> AirfoilData& { return cfg.strict && own ? *own : af; };
     auto sync_state = [&]() {
         if (geom_dirty || !state_ready) {
-            cli_ensure_inviscid(af);
-            init_solver_state(st, af, cfg);
+            if (cfg.strict) own = std::make_unique<AirfoilData>(xfoil::dispatch::strict_airfoil(af));
+            else            cli_ensure_inviscid(af);
+            const bool layers = st.lblini;
+            const auto par = st.bl.par;
+            init_solver_state(st, geo(), cfg);
+            if (cfg.strict) { st.lblini = layers; st.bl.par = par; } // these outlive a change of airfoil in XFOIL
             geom_dirty = false;
             state_ready = true;
         }
     };
     sync_state();
+    if (cfg.strict && strict && af.ends_shared) {
+        auto copy_chord = [&](auto& to) { to.xle = af.xle; to.yle = af.yle; to.xte = af.xte; to.yte = af.yte; if (af.chord_shared) to.chord = af.chord; };
+        copy_chord(geo());
+        copy_chord(st);
+        af.ends_shared = af.chord_shared = false;
+    }
 
-    PolarAccum pacc;
+    PolarAccum own_pacc;
+    PolarAccum& pacc = strict ? strict->polar : own_pacc;
+    std::string old_cmd, old_rest; // what "!" repeats in strict mode
     std::string line;
     while (read_line(in, line)) {
         std::string cmd, rest;
         if (!split_cmd(line, cmd, rest)) break;
+        st.recalc = false;
+        if (strict) {
+            if (cmd[0] == '!') {
+                if (old_cmd.empty()) { std::printf(" Previous .OPER command not valid\n"); continue; }
+                cmd = old_cmd;
+                rest = old_rest;
+                st.recalc = true;
+            }
+            if (strict->oper(in, cmd, rest, cfg, st)) continue;
+            if (cmd == "ALFA" || cmd == "CL" || cmd == "CLI" || cmd == "ASEQ" || cmd == "CSEQ") { old_cmd = cmd; old_rest = rest; }
+        }
         auto vals = parse_floats(rest);
 
         if (cmd.rfind("VISC", 0) == 0 || cmd == "V") {
@@ -567,15 +591,19 @@ void run_oper(std::istream& in, AirfoilData& af, PolarConfig& cfg,
             if (vals.empty() && read_line(in, line)) vals = parse_floats(line);
             if (!vals.empty()) {
                 sync_state();
-                auto pt = cli_solve_alpha(st, af, vals[0], cfg.itmax);
+                auto pt = cli_solve_alpha(st, geo(), vals[0], cfg.itmax);
                 print_point(pt);
                 pacc.record(pt);
             }
-        } else if (cmd == "C" || cmd == "CL") {
+        } else if (cmd == "C" || cmd == "CL" || (strict && cmd == "CLI")) {
             if (vals.empty() && read_line(in, line)) vals = parse_floats(line);
             if (!vals.empty()) {
                 sync_state();
-                auto pt = cli_solve_cl(st, af, vals[0], cfg.itmax);
+                if (cfg.strict && !st.recalc) st.alfa = 0.0f; // XFOIL's CL command starts from zero, CSEQ from the last point
+                st.cl_command = cfg.strict;
+                st.cli_command = strict && cmd == "CLI";
+                auto pt = cli_solve_cl(st, geo(), vals[0], cfg.itmax);
+                st.cl_command = st.cli_command = false;
                 print_point(pt);
                 pacc.record(pt);
             }
@@ -584,31 +612,41 @@ void run_oper(std::istream& in, AirfoilData& af, PolarConfig& cfg,
                 auto v2 = parse_floats(line);
                 vals.insert(vals.end(), v2.begin(), v2.end());
             }
-            if (vals.size() >= 3 && std::fabs(vals[2]) > 1e-7f) {
+            if (vals.size() >= 3 && (strict || std::fabs(vals[2]) > 1e-7f)) {
                 sync_state();
                 float a1 = vals[0], a2 = vals[1], da = vals[2];
                 if ((a2 > a1 && da < 0) || (a2 < a1 && da > 0)) da = -da;
                 int npts = static_cast<int>(std::floor((a2 - a1) / da + 1.0001f));
-                for (int k = 0; k < npts; ++k) {
+                const float a1r = a1 * DTOR_F, dar = da * DTOR_F; // MIT steps the angle in radians
+                if (cfg.strict) npts = dar == 0.0f ? 1 : static_cast<int>((a2 * DTOR_F - a1r) / dar + 0.5f) + 1; // ASEQ in xoper.f
+                StrictSweep sweep(cfg);
+                for (int k = 0; k < npts && !sweep.stopped(); ++k) {
                     float a = a1 + k * da;
-                    auto pt = cli_solve_alpha(st, af, a, cfg.itmax);
+                    st.alfa_given = cfg.strict;
+                    st.alfa_next = a1r + dar * static_cast<float>(k);
+                    auto pt = cli_solve_alpha(st, geo(), a, sweep.itmax(cfg.itmax));
+                    sweep.add(pt);
                     print_point(pt);
                     pacc.record(pt);
                 }
+                st.alfa_given = false;
             }
         } else if (cmd.rfind("CSEQ", 0) == 0) {
             while (vals.size() < 3 && read_line(in, line)) {
                 auto v2 = parse_floats(line);
                 vals.insert(vals.end(), v2.begin(), v2.end());
             }
-            if (vals.size() >= 3 && std::fabs(vals[2]) > 1e-7f) {
+            if (vals.size() >= 3 && (strict || std::fabs(vals[2]) > 1e-7f)) {
                 sync_state();
                 float c1 = vals[0], c2 = vals[1], dc = vals[2];
                 if ((c2 > c1 && dc < 0) || (c2 < c1 && dc > 0)) dc = -dc;
                 int npts = static_cast<int>(std::floor((c2 - c1) / dc + 1.0001f));
-                for (int k = 0; k < npts; ++k) {
+                if (cfg.strict) npts = dc == 0.0f ? 1 : static_cast<int>((c2 - c1) / dc + 0.5f) + 1; // CSEQ in xoper.f
+                StrictSweep sweep(cfg);
+                for (int k = 0; k < npts && !sweep.stopped(); ++k) {
                     float c = c1 + k * dc;
-                    auto pt = cli_solve_cl(st, af, c, cfg.itmax);
+                    auto pt = cli_solve_cl(st, geo(), c, sweep.itmax(cfg.itmax));
+                    sweep.add(pt);
                     print_point(pt);
                     pacc.record(pt);
                 }
@@ -616,7 +654,7 @@ void run_oper(std::istream& in, AirfoilData& af, PolarConfig& cfg,
         } else if (cmd.rfind("DUMP", 0) == 0) {
             std::string fn = rest;
             if (fn.empty() && read_line(in, line)) fn = trim(line);
-            if (!fn.empty()) write_dump_file(st, af, fn);
+            if (!fn.empty()) write_dump_file(st, geo(), fn);
         } else if (cmd.rfind("CPWR", 0) == 0) {
             std::string fn = rest;
             if (fn.empty() && read_line(in, line)) fn = trim(line);
@@ -652,24 +690,31 @@ void run_oper(std::istream& in, AirfoilData& af, PolarConfig& cfg,
                    cmd.rfind("PSUM", 0) == 0 || cmd.rfind("CINC", 0) == 0 ||
                    cmd.rfind("HINC", 0) == 0) {
             // Accepted for drop-in compatibility with MIT XFOIL single-session scripts
+        } else if (strict) {
+            not_recognized(cmd);
         }
     }
 }
 
-int run_interactive(std::istream& in) {
+int run_interactive(std::istream& in, bool strict = false) {
     auto af = std::make_unique<AirfoilData>();
     auto st = std::make_unique<SolverState>();
     PanelParams pp;
     PolarConfig cfg;
     cfg.lvisc = false; // MIT XFOIL starts inviscid until VISC is entered!
+    cfg.strict = strict;
+    if (strict) cfg.itmax = 10; // XFOIL's limit when the script gives no ITER
     bool state_ready = false;
     bool geom_dirty = true;
+    std::unique_ptr<StrictSession> session;
+    if (strict) session = std::make_unique<StrictSession>();
 
     std::string line;
     while (read_line(in, line)) {
         std::string cmd, rest;
         if (!split_cmd(line, cmd, rest)) continue;
         if (cmd == "QUIT" || cmd == "Q") break;
+        if (session && session->top(in, cmd, rest, *af, pp, *st, geom_dirty)) continue;
 
         if (cmd.rfind("PLOP", 0) == 0) {
             run_plop(in);
@@ -728,7 +773,7 @@ int run_interactive(std::istream& in) {
             run_mdes(in, *af, pp, cfg, geom_dirty);
         } else if (cmd.rfind("OPER", 0) == 0) {
             if (af->n >= 3) {
-                run_oper(in, *af, cfg, *st, state_ready, geom_dirty);
+                run_oper(in, *af, cfg, *st, state_ready, geom_dirty, session.get());
             } else {
                 std::fprintf(stderr, "No airfoil loaded before OPER.\n");
             }
@@ -943,6 +988,7 @@ void print_help() {
         "%s\n"
         "Usage:\n"
         "  xfoil_turbo                             Interactive / stdin-scripted XFOIL CLI\n"
+        "  xfoil_turbo --mode windows-6.99         The same, with the results of XFOIL 6.99 (Windows source)\n"
         "  xfoil_turbo --info                      Show detected CPU ISA, threads, and CUDA GPU\n"
         "  xfoil_turbo --batch <in.csv> <out.csv>  High-throughput CSV polar batch\n"
         "              [--backend cpu|gpu|hybrid] [--threads T]\n"
@@ -959,6 +1005,12 @@ int main(int argc, char** argv) {
         std::string arg = argv[1];
         if (arg == "--help" || arg == "-h") { print_help(); return 0; }
         if (arg == "--info" || arg == "--version" || arg == "-v") { print_info(); return 0; }
+        if (arg == "--mode") {
+            const std::string mode = argc > 2 ? argv[2] : "";
+            if (mode == "original" || mode == "windows-6.99") return run_interactive(std::cin, mode != "original");
+            std::fprintf(stderr, "Unknown mode '%s'. Choose original or windows-6.99.\n", mode.c_str());
+            return 2;
+        }
         if (arg == "--bench") return run_bench_cli(argc, argv);
         if (arg == "--batch") return run_batch_csv(argc, argv);
     }

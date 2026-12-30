@@ -262,10 +262,18 @@ class PanelParams:
     xpref2: float = 1.0
 
     def to_c(self) -> XtPanelParams:
+        if self.npan > 0 and not 20 <= self.npan <= 498:
+            raise ValueError(f"npan={self.npan} is outside the range of 20 to 498 panel nodes")
         return XtPanelParams(
             self.npan, self.cvpar, self.cterat, self.ctrrat,
             self.xsref1, self.xsref2, self.xpref1, self.xpref2,
         )
+
+
+# "original" is xfoil-turbo's own solver. "windows-6.99" follows the source in XFOIL6.99.zip.
+# "windows-6.99-fast" divides and takes roots more quickly on the GPU, without the guarantee of the same bits. On the CPU
+# it is "windows-6.99".
+MODES = ("original", "windows-6.99", "windows-6.99-fast")
 
 
 @dataclass
@@ -283,6 +291,12 @@ class PolarConfig:
     itmax: int = 100
     idamp: int = 0
     viscous: bool = True
+    mode: str = "original"  # one of MODES
+
+    def _strict(self) -> bool:
+        if self.mode not in MODES:
+            raise ValueError(f"Unknown mode {self.mode!r}, choose from {MODES}")
+        return self.mode != "original"
 
     def to_c(self) -> XtPolarConfig:
         nb = self.ncrit if self.ncrit_bot is None else self.ncrit_bot
@@ -292,7 +306,8 @@ class PolarConfig:
             float(self.ncrit), float(nb),
             float(self.xtr_top), float(self.xtr_bot),
             float(self.waklen), float(self.vaccel),
-            int(self.itmax), int(self.idamp), 1 if self.viscous else 0,
+            int(self.itmax), int(self.idamp), (1 if self.viscous else 0) | (2 if self._strict() else 0)
+            | (4 if self.mode == "windows-6.99-fast" else 0),
         )
 
 
@@ -497,6 +512,12 @@ class Airfoil:
         return bool(ok)
 
 
+def _check_mode(lib: ctypes.CDLL, strict: bool) -> None:
+    # An older library would ignore the request and return the default mode's numbers.
+    if strict and not hasattr(lib, "xt_has_strict"):
+        raise RuntimeError("This libxfoil_turbo has only the original mode. Rebuild or update the library.")
+
+
 def solve_polar(
     airfoil: Airfoil,
     alphas: Optional[Sequence[float]] = None,
@@ -513,6 +534,7 @@ def solve_polar(
     vals = np.ascontiguousarray(cls if is_cl else alphas, dtype=np.float32)
     if vals.ndim != 1 or not vals.size or not np.isfinite(vals).all():
         raise ValueError("Supply a nonempty one-dimensional sweep of finite values")
+    _check_mode(lib, (config or PolarConfig())._strict())
     cfg_c = (config or PolarConfig()).to_c()
     out = np.empty(vals.size, dtype=POLAR_DTYPE)
     lib.xt_solve_polar(
@@ -583,6 +605,7 @@ def solve_batch(
     n_jobs = len(jobs)
     if not n_af or not n_jobs:
         raise ValueError("A batch requires airfoils and jobs")
+    _check_mode(_load_lib(), any(cfg._strict() for _, cfg, _ in jobs))
     af_arr = (ctypes.c_void_p * n_af)(*[af._handle for af in airfoils])
 
     job_af_idx = np.empty(n_jobs, dtype=np.int32)
