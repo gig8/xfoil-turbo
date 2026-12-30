@@ -139,8 +139,11 @@ struct Module {
         if (quick) all += Quick("div.rn.f32 %a,%b,%c;\nrcp.rn.f32 %a,%b;\nsqrt.rn.f32 %a,%b;").ptx;
         std::snprintf(name, sizeof name, quick ? "xfoil_quick_%016llx.ptx" : "xfoil_strict_%016llx.cubin",
                       static_cast<unsigned long long>(CudaRuntime::fnv1a64(all)));
-        const fs::path cached = cuda::resolve_cubin_cache_dir(dir.parent_path()) / name;
-        if (read_kept(cached, bin)) return true;
+        const fs::path folder = cuda::resolve_cubin_cache_dir(dir.parent_path()), cached = folder / name;
+        // The last choice is a folder that every user of the machine shares. Nothing there is trusted or kept.
+        std::error_code ec;
+        const bool ours = folder != fs::temp_directory_path(ec) / "xfoil-turbo-cache";
+        if (ours && read_kept(cached, bin)) return true;
 
         if (!load_nvrtc(rt)) { error = "NVRTC not found"; return false; }
         cuda::nvrtcProgram prog = nullptr;
@@ -171,7 +174,7 @@ struct Module {
             rt.nvrtcGetCUBIN(prog, bin.data());
         }
         rt.nvrtcDestroyProgram(&prog);
-        keep(cached, bin);
+        if (ours) keep(cached, bin);
         return true;
     }
 
